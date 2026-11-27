@@ -60,9 +60,32 @@ export function RulePanel({
     ? [standaloneRule]
     : taskRules.filter((row) => sourceId(row.stage_id) === current?.id)
   const rule = related.find((row) => row.id === versionId) ?? related[0]
-  const latestStage = [...stages].sort((a, b) =>
-    b.created_at.localeCompare(a.created_at),
-  )[0]
+  const latestStage = stages
+    .filter(
+      (stage) =>
+        stage.kind === "rule" &&
+        (current
+          ? stage.inputs?.candidate_id === current.id
+          : standaloneRule
+            ? stage.id === standaloneRule.stage_id
+            : true),
+    )
+    .sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""))[0]
+  const failure = latestStage?.result?.failure
+  const failureMessage =
+    latestStage?.error?.trim() ||
+    (failure &&
+    typeof failure === "object" &&
+    "message" in failure &&
+    typeof failure.message === "string"
+      ? failure.message
+      : "本次未生成规则。请查看后台执行历史。")
+  const missingMaterials =
+    failureMessage.includes("补知识/范例") ||
+    (failure != null &&
+      typeof failure === "object" &&
+      "code" in failure &&
+      failure.code === "materials_missing")
   const awaiting = stages.some(
     (row) =>
       row.id === rule?.stage_id && row.status === "awaiting_confirmation",
@@ -100,13 +123,14 @@ export function RulePanel({
           使用自动生成策略；独立验收集与开发正反例分别验证，结果在右侧展示。
         </p>
         {latestStage?.status === "failed" && (
-          <details>
-            <summary>本次规则执行失败，查看原因</summary>
-            <p role="alert">{latestStage.error}</p>
-            <Link to="/knowledge" search={{ auditId: run.id }}>
-              补充知识材料
-            </Link>
-          </details>
+          <div className="page-note" role="alert">
+            <p>{failureMessage}</p>
+            {missingMaterials && (
+              <Link to="/knowledge" search={{ auditId: run.id }}>
+                补充知识材料
+              </Link>
+            )}
+          </div>
         )}
       </section>
       {candidates.error || rules.error ? (
@@ -172,7 +196,7 @@ export function RulePanel({
               ))}
               {!confirmed.length && !standalone.length && (
                 <p className="page-note">
-                  暂无确认真实的漏洞，请先完成 AI 复审。
+                  暂无确认真实的漏洞，请先核对候选证据并保存分类。
                 </p>
               )}
             </div>

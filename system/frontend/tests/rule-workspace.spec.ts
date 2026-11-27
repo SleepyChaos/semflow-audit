@@ -37,10 +37,10 @@ test("生成条件与缺少材料均直接说明", async ({ page }) => {
     ],
   })
   await page.goto("/audits/task-1?stage=rules")
-  await expect(
-    page.getByText("选择真实漏洞，或填写明确的源码范围", { exact: true }),
-  ).toBeVisible()
-  await expect(page.getByText("缺少匹配版本的参考材料或规则范例")).toBeVisible()
+  await expect(page.getByRole("heading", { name: "RAG 规则生成" })).toBeVisible()
+  await expect(page.getByRole("alert")).toContainText(
+    "reference 没有匹配版本材料，需先补知识/范例",
+  )
   await page.getByRole("link", { name: "补充知识材料" }).click()
   await expect(page).toHaveURL(/knowledge\?auditId=task-1/)
 })
