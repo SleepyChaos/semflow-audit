@@ -10,6 +10,9 @@ UNRESOLVED_MEMBER = re.compile(
 INCOMPATIBLE_TYPES = re.compile(
     r"\b(\w+(?:::\w+)*) is (?:not compatible|incompatible) with (\w+(?:::\w+)*)\b"
 )
+UNRESOLVED_TYPE = re.compile(
+    r"\b(?:could not resolve type|could not resolve module) ([A-Za-z_]\w*(?:::\w+)*)\b"
+)
 CLASS_DECLARATION = re.compile(
     r"^([ \t]*)(?:(?:abstract|private|final|deprecated)\s+)*class\s+(\w+)\b"
 )
@@ -20,10 +23,12 @@ def compiler_api_feedback(language, log, *, _kernel):
         (qualified, member) for member, qualified in UNRESOLVED_MEMBER.findall(log)
     )
     conflicts = list(dict.fromkeys(INCOMPATIBLE_TYPES.findall(log)))[:4]
+    missing_types = list(dict.fromkeys(UNRESOLVED_TYPE.findall(log)))[:8]
     types = list(
         dict.fromkeys(
             [qualified for qualified, _ in missing]
             + [qualified for pair in conflicts for qualified in pair]
+            + missing_types
         )
     )[:4]
     feedback = {
@@ -36,6 +41,7 @@ def compiler_api_feedback(language, log, *, _kernel):
         "incompatible_types": [
             {"actual": actual, "expected": expected} for actual, expected in conflicts
         ],
+        "unresolved_types": missing_types,
     }
     if not types:
         return feedback
