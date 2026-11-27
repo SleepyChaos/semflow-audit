@@ -411,5 +411,9 @@ class RuleSynthesis:
         return {"draft_ok": True}
 
     def exhausted(self, state):
-        self.service.repository.active(self.service.execution_id)
-        raise AuditError("两次规则编译/契约/开发样例验证均未通过；草稿与日志已保留")
+        s = self.service
+        s.repository.active(s.execution_id)
+        diagnostic = json.loads((self._pack(state) / "diagnostic.json").read_text())
+        raise AuditError(
+            f"规则验证未通过，已保留两次草稿。最后一次诊断：{diagnostic['message']}"
+        )

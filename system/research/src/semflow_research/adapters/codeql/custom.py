@@ -156,13 +156,20 @@ def write_fixtures(directory: Path, language: str, fixture: dict) -> None:
         target.write_text(content)
     for expected in fixture.get("expected", []):
         if (
-            set(expected) != {"file", "line"}
+            not isinstance(expected, dict)
+            or set(expected) != {"file", "line"}
+            or not isinstance(expected["file"], str)
             or expected["file"] not in files
-            or (not isinstance(expected["line"], int))
+            or type(expected["line"]) is not int
         ):
-            raise AuditError("正样本预期位置无效")
-        if not 1 <= expected["line"] <= len(files[expected["file"]].splitlines()):
-            raise AuditError("正样本预期行超出源码范围")
+            raise AuditError("正样本预期位置无效，必须使用已生成文件和整数行号")
+        filename, line = expected["file"], expected["line"]
+        count = len(files[filename].splitlines())
+        if not 1 <= line <= count:
+            raise AuditError(
+                f"正样本预期行超出源码范围（{filename!r} 申报第 {line} 行，"
+                f"实际共 {count} 行，含空行）。按实际需告警的语句重填位置。"
+            )
 
 
 def validate_fixtures(

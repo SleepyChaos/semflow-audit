@@ -9,6 +9,7 @@ from rule_cases import install_substitutes, rule_spec
 from semflow_contracts.actions import ControlCommand
 from semflow_contracts.errors import ResearchError
 from semflow_research.adapters.codeql import compiler_api
+from semflow_research.adapters.codeql.custom import write_fixtures
 from semflow_research.domain.errors import AuditError
 from semflow_research.public.actions import approve
 from semflow_research.public.rules import execute
@@ -157,6 +158,15 @@ def test_retry_uses_exact_declaration_from_fixed_codeql_pack(tmp_path, monkeypat
             "source": source,
         }
     ]
+
+
+def test_fixture_diagnostic_reports_actual_and_declared_lines(tmp_path):
+    fixture = {
+        "files": {"config.py": "enabled = False\n\nlimit = 1\n"},
+        "expected": [{"file": "config.py", "line": 4}],
+    }
+    with pytest.raises(AuditError, match="config.py.*第 4 行.*共 3 行"):
+        write_fixtures(tmp_path, "python", fixture)
 
 
 def test_rejected_fixtures_finish_without_technical_validation(
