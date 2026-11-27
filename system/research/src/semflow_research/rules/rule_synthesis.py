@@ -211,6 +211,19 @@ class RuleSynthesis:
                 json.dumps(probe_types(pack, _kernel=_kernel))
             )
         diagnostic = save_diagnostic(pack, exc, log)
+        if self._bounded_knowledge() and diagnostic["code"] == "compiler_error":
+            from semflow_research.adapters.codeql.compiler_api import (
+                compiler_api_feedback,
+            )
+
+            feedback = compiler_api_feedback(
+                s.source_context.language, diagnostic["log_tail"], _kernel=_kernel
+            )
+            if feedback["status"] == "completed":
+                path = pack / "type_feedback.json"
+                if path.exists():
+                    feedback["lsp"] = json.loads(path.read_text())
+                path.write_text(json.dumps(feedback, ensure_ascii=False))
         s.repository.update(
             s.execution_id,
             result={

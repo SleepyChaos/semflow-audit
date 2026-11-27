@@ -1,12 +1,14 @@
 """RAG rule generation pauses on exact artifacts; continuation never regenerates."""
 
 import json
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from rule_cases import install_substitutes, rule_spec
 from semflow_contracts.actions import ControlCommand
 from semflow_contracts.errors import ResearchError
+from semflow_research.adapters.codeql import compiler_api
 from semflow_research.domain.errors import AuditError
 from semflow_research.public.actions import approve
 from semflow_research.public.rules import execute
@@ -121,6 +123,40 @@ def test_rule_budget_preserves_exact_source_slots_and_previous_citations():
     assert rule_model_chars(bounded) <= 4900
     with pytest.raises(AuditError, match="必需证据"):
         bound_rule_context(context, 250)
+
+
+def test_retry_uses_exact_declaration_from_fixed_codeql_pack(tmp_path, monkeypatch):
+    versions = {"codeql/python-all": {"version": "7.2.0"}}
+    monkeypatch.setattr(compiler_api, "fixed_dependencies", lambda *a, **kw: versions)
+    kernel = SimpleNamespace(settings=SimpleNamespace(CODEQL_PACK_PATH=tmp_path))
+    library = tmp_path / "codeql/python-all/7.2.0"
+    library.mkdir(parents=True)
+    (library / "A.qll").write_text("class Value extends Other { }\n")
+    source = "class Value extends Expr {\n  Expr getChild() { none() }\n}"
+    (library / "Syntax.qll").write_text("\n" + source + "\n")
+    wrong_version = library.with_name("7.1.0")
+    wrong_version.mkdir()
+    (wrong_version / "Syntax.qll").write_text("class Value extends Deprecated { }\n")
+    feedback = compiler_api.compiler_api_feedback(
+        "python",
+        "ERROR: getItem() cannot be resolved for type Syntax::Value\n"
+        "ERROR: getItem() cannot be resolved for type Syntax::Value\n",
+        _kernel=kernel,
+    )
+
+    assert feedback["unresolved_members"] == [
+        {"type": "Syntax::Value", "member": "getItem"}
+    ]
+    assert feedback["declarations"] == [
+        {
+            "type": "Syntax::Value",
+            "file": "Syntax.qll",
+            "module_file_matches_qualifier": True,
+            "start_line": 2,
+            "end_line": 4,
+            "source": source,
+        }
+    ]
 
 
 def test_rejected_fixtures_finish_without_technical_validation(
