@@ -35,6 +35,9 @@ class RetrievalPolicy(Contract):
 
 
 class RuleMethodPolicy(Contract):
+    # Peer: runtime.rule_operations.validate_controls and platform freeze_rule.
+    # AGENT: v1 sends all retrieved records; v2 fits complete records by role
+    # and slot within the frozen context budget. Keep existing requests on v1.
     version: str = Field(min_length=1)
     full_feedback: bool
     generation_constraint: bool
