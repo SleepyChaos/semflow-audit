@@ -8,6 +8,7 @@ Changes to JSON require checking the corresponding semflow_contracts/wire peer.
 import json
 
 from semflow_research.adapters.codeql.custom import fixed_dependencies
+from semflow_research.domain.errors import AuditError
 from semflow_research.evidence.context_materials import digest
 
 
@@ -62,6 +63,62 @@ def compact_rule_context(context):
         "Complete evidence/knowledge content is retained. Expanded provenance, dependency lock and verification logs are in rule-materials.json. IDs and hashes bind this model view to that artifact."
     )
     return result
+
+
+def rule_model_chars(context):
+    return len(json.dumps({"untrusted_analysis_material": context}, ensure_ascii=False))
+
+
+def bound_rule_context(context, max_chars):
+    """Fit complete knowledge records while preserving every retrieved role and slot."""
+    if rule_model_chars(context) <= max_chars:
+        return context
+
+    rows = context["knowledge"]
+    previous_ids = set(
+        (context.get("previous_candidate") or {}).get("knowledge_ids", [])
+    )
+    selected = {row["id"] for row in rows if row["id"] in previous_ids}
+    slots = {
+        (row["corpus"], tuple(row.get("retrieval_slot") or ()))
+        for row in rows
+        if row["id"] in selected
+    }
+    for row in rows:
+        slot = (row["corpus"], tuple(row.get("retrieval_slot") or ()))
+        if slot not in slots:
+            selected.add(row["id"])
+            slots.add(slot)
+
+    def view(ids):
+        visible = [row for row in rows if row["id"] in ids]
+        return {
+            **context,
+            "knowledge": visible,
+            "output_contract": {
+                **context["output_contract"],
+                "knowledge_ids": [row["id"] for row in visible],
+            },
+            "materials_note": (
+                "Retrieved records remain complete in rule-materials.json. Cite only "
+                "the displayed knowledge IDs. Exact project evidence is retained."
+            ),
+        }
+
+    bounded = view(selected)
+    if rule_model_chars(bounded) > max_chars:
+        raise AuditError(
+            "规则必需证据和检索材料超过上下文预算，请缩小目标范围",
+            code="context_budget",
+        )
+    for row in rows:
+        if row["id"] in selected:
+            continue
+        expanded = view(selected | {row["id"]})
+        if rule_model_chars(expanded) <= max_chars:
+            selected.add(row["id"])
+            bounded = expanded
+    return bounded
 
 
 def build_rule_context(synthesis, state, *, _kernel):

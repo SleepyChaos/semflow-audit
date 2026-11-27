@@ -26,7 +26,9 @@ def validate_controls(spec):
             "This rule adapter supports method 8 generation and its checkpoint continuation",
         )
     inputs = spec.inputs
-    if inputs.generation.version != "1" or inputs.retrieval.version != "1":
+    # Peer: RuleMethodPolicy and platform freeze_rule. Version 2 bounds the
+    # model view by whole knowledge records while retaining all saved material.
+    if inputs.generation.version not in {"1", "2"} or inputs.retrieval.version != "1":
         raise ResearchError(
             "unsupported_version", "Unknown rule method or retrieval policy"
         )

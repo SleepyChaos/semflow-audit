@@ -7,10 +7,12 @@ import pytest
 from rule_cases import install_substitutes, rule_spec
 from semflow_contracts.actions import ControlCommand
 from semflow_contracts.errors import ResearchError
+from semflow_research.domain.errors import AuditError
 from semflow_research.public.actions import approve
 from semflow_research.public.rules import execute
 from semflow_research.public.runs import inspect, resume
 from semflow_research.public.runtime import prepare
+from semflow_research.rules.rule_context import bound_rule_context, rule_model_chars
 
 
 def command_for(result, *, approved=True):
@@ -43,6 +45,7 @@ def test_rule_graph_freezes_rag_and_resumes_without_regeneration(
         from semflow_research.public.holdouts import select
 
         value = spec.model_dump(mode="json")
+        value["inputs"]["generation"]["version"] = "2"
         value["inputs"]["acceptance"]["holdout"] = select(
             "python-eval-review_anchor-v1"
         ).model_dump(mode="json")
@@ -84,6 +87,40 @@ def test_rule_graph_freezes_rag_and_resumes_without_regeneration(
     assert manifest["revision"] == 2 and manifest[
         "previous_manifest"
     ] == result.manifest.model_dump(mode="json")
+
+
+def test_rule_budget_preserves_exact_source_slots_and_previous_citations():
+    def row(identifier, corpus, slot, size):
+        return {
+            "id": identifier,
+            "corpus": corpus,
+            "retrieval_slot": [slot],
+            "content": "API 示例\n" * size,
+        }
+
+    rows = [
+        row("preferred", "reference", "flow", 800),
+        row("previous", "reference", "flow", 100),
+        row("helper", "reference", "helper", 150),
+        row("example", "rule_example", "rule_example", 200),
+        row("optional", "rule_example", "rule_example", 800),
+    ]
+    context = {
+        "knowledge": rows,
+        "output_contract": {"knowledge_ids": [r["id"] for r in rows]},
+        "semantic_inspection": {"evidence": ["原始源码"]},
+        "previous_candidate": {"knowledge_ids": ["previous"]},
+    }
+
+    bounded = bound_rule_context(context, 4900)
+
+    assert bounded["knowledge"] == rows[1:4]
+    assert bounded["output_contract"]["knowledge_ids"] == ["previous", "helper", "example"]
+    assert bounded["semantic_inspection"] == context["semantic_inspection"]
+    assert context["knowledge"] == rows
+    assert rule_model_chars(bounded) <= 4900
+    with pytest.raises(AuditError, match="必需证据"):
+        bound_rule_context(context, 250)
 
 
 def test_rejected_fixtures_finish_without_technical_validation(

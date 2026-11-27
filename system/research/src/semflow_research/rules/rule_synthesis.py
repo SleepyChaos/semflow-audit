@@ -58,6 +58,22 @@ class RuleSynthesis:
 
         return build_rule_context(self, state, _kernel=_kernel)
 
+    def _bounded_knowledge(self):
+        return self.service.execution.method_version == "8" and (
+            self._kernel.spec.module == "rules"
+            and self._kernel.spec.inputs.generation.version == "2"
+        )
+
+    def _model_knowledge_ids(self, state):
+        if not self._bounded_knowledge():
+            return {row["id"] for row in self._knowledge(state)}
+        pack = self._pack(state)
+        raw = (pack / "input.json").read_bytes()
+        receipt = json.loads((pack / "generation-receipt.json").read_text())
+        if hashlib.sha256(raw).hexdigest() != receipt["input_digest"]:
+            raise AuditError("已保存规则输入与生成回执不一致", code="integrity_error")
+        return set(json.loads(raw)["output_contract"]["knowledge_ids"])
+
     def _knowledge(self, state):
         _kernel = self._kernel
         if self.service.execution.method_version in {"6", "7", "8"}:
@@ -76,6 +92,12 @@ class RuleSynthesis:
         if attempt > 2:
             raise AuditError("规则候选尝试预算已耗尽")
         context = self._context(state)
+        if self._bounded_knowledge():
+            from semflow_research.evidence.context_materials import semantic_policy
+            from semflow_research.rules.rule_context import bound_rule_context
+
+            max_chars = semantic_policy(s.directory, _kernel=_kernel)["context_chars"]
+            context = bound_rule_context(context, max_chars)
         pack = s.directory / f"draft-{attempt - 1}"
         pack.mkdir(parents=True, exist_ok=True)
         serialized = json.dumps(context, ensure_ascii=False, indent=2)
@@ -214,7 +236,7 @@ class RuleSynthesis:
         log = pack / "execution.log"
         try:
             if not set(map(str, response.knowledge_ids)).issubset(
-                {r["id"] for r in self._knowledge(state)}
+                self._model_knowledge_ids(state)
             ):
                 raise AuditError("模型引用了未检索到的知识片段")
             if s.inputs.strategy != "auto" and response.strategy != s.inputs.strategy:
