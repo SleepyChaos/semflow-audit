@@ -6,6 +6,7 @@ from app.adapters.codeql.custom import query_digest, write_fixtures
 from app.contracts.stages import ProposedChange
 from app.domain.audit import AuditError
 from app.persistence.knowledge_models import RuleVersion
+from app.services.result_explanations import explain_validation
 from app.services.rules import publish_rule
 
 
@@ -16,6 +17,18 @@ def change(file="app.py", old="eval(input())", new="int(input())"):
         new_text=new,
         reason="Restrict input interpretation to a numeric conversion.",
     )
+
+
+def test_repair_summary_shows_syntax_and_unexecuted_tests_separately():
+    checks = explain_validation(
+        {
+            "syntax": {"status": "passed", "profile": "syntax"},
+            "isolated_tests": {"status": "not_run"},
+        }
+    )
+    statuses = {row["label"]: row["status"] for row in checks}
+    assert statuses["语法检查"] == "通过"
+    assert statuses["项目测试"] == statuses["漏洞验证"] == "未执行"
 
 
 def test_patch_isolation_and_exact_diff(tmp_path):

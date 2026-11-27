@@ -116,11 +116,18 @@ def explain_validation(validation: dict, comparison: dict | None = None) -> list
                 "next_step": "准备配置的验证镜像，确认 Docker 可用后创建新的修复验证记录；本次受阻不证明补丁错误。",
             }
         )
-    tests = validation.get("isolated_tests") or {}
-    profile, state = tests.get("profile"), tests.get("status")
-    syntax = profile == "syntax"
-    label = "语法检查" if syntax else "项目测试"
-    if tests:
+    project_tests = validation.get("isolated_tests") or {}
+    syntax_check = validation.get("syntax") or {}
+    if project_tests.get("profile") == "syntax":
+        syntax_check = syntax_check or project_tests
+        project_tests = {}
+    for label, check in (
+        ("语法检查", syntax_check),
+        ("项目测试", project_tests),
+    ):
+        if not check:
+            continue
+        state = check.get("status")
         status = {
             "passed": "通过",
             "failed": "未通过",
@@ -130,7 +137,7 @@ def explain_validation(validation: dict, comparison: dict | None = None) -> list
         if state == "passed":
             description = (
                 "语法检查通过，只说明代码可以被解析，不证明业务正常或漏洞被阻断。"
-                if syntax
+                if label == "语法检查"
                 else "配置的项目测试通过；只有测试明确断言的行为得到了验证，未测路径仍未知。"
             )
         else:
@@ -145,7 +152,7 @@ def explain_validation(validation: dict, comparison: dict | None = None) -> list
                 "next_step": "补充正常业务和攻击输入测试；缺少依赖时先准备项目验证镜像。",
             }
         )
-    if syntax or not tests:
+    if not project_tests or project_tests.get("status") == "not_run":
         rows.append(
             {
                 "label": "功能测试",
