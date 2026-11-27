@@ -154,7 +154,9 @@ def freeze_rule(binding, stage, audit, session):
                     "top_k": exp.get("top_k", 6),
                     "version": "1",
                 },
-                "generation": {"version": "1", **flags},
+            # Peer: RuleMethodPolicy / runtime.rule_operations.validate_controls.
+            # AGENT: v2 selects whole records within the frozen model view budget.
+            "generation": {"version": "2", **flags},
                 "development": {
                     "compile": True,
                     "project_replay": True,
