@@ -55,7 +55,15 @@ docker compose --env-file .env -f compose.yml -p semflow-audit up -d --wait
 
 这两个命名卷用于 Linux amd64；ARM 主机、Windows 原生容器和其他版本组合未在本次验证范围内。工具准备遵循 CodeQL 的许可条件。
 
-当前修复验证器直接调用 Docker CLI 并使用绝对路径创建同级容器；基础 Compose 没有挂载主机 Docker socket，因此尚不能执行隔离修复验证。要启用该链路，需要额外处理 Docker CLI/引擎访问和宿主机产物路径映射。可先使用原有主机 Worker 方式执行该功能。规则生成还需要独立准备知识材料和索引。
+Linux 主机可以额外使用 `compose.validation.yml`，让 Worker 使用独立的 rootless 容器引擎。准备一个专用系统账号运行该引擎，设置 `SEMFLOW_VALIDATOR_SOCKET` 为其 Unix 套接字路径，并把项目产物目录映射为引擎主机上的 `/app/artifacts`。验证器按绝对路径只读挂载修复工作区和测试目录，专用账号需要具备相应目录的遍历和读取权限。基础 Compose 仍可独立启动；也支持在主机直接运行 Worker。
+
+在独立引擎内构建 `system/runners/Dockerfile.python`，并让 `.env` 的 `VALIDATOR_PYTHON_IMAGE` 指向这个镜像。JavaScript 项目可在同一引擎内另行准备 `VALIDATOR_JS_IMAGE`。Linux Compose 的启动方式如下。
+
+```sh
+docker compose --env-file .env -f compose.yml -f compose.validation.yml up -d --wait
+```
+
+Worker 对验证容器继续使用无网络、只读文件系统、非 root 用户和资源限制。只向 Worker 提供专用引擎套接字；宿主机生产引擎的 `/var/run/docker.sock` 继续由宿主机管理。
 
 ## 镜像目标
 

@@ -1,0 +1,17 @@
+services:
+  worker:
+    environment:
+      DOCKER_HOST: unix:///run/semflow-validator/engine.sock
+    volumes:
+      - type: bind
+        source: ${SEMFLOW_VALIDATOR_SOCKET:?Provide a dedicated rootless Docker-compatible socket}
+        target: /run/semflow-validator/engine.sock
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${SEMFLOW_VALIDATOR_CLI:-/usr/bin/docker}
+        target: /usr/local/bin/docker
+        read_only: true
+        bind:
+          create_host_path: false
