@@ -64,6 +64,10 @@ class RuleSynthesis:
             and self._kernel.spec.inputs.generation.version == "2"
         )
 
+    @property
+    def attempt_limit(self):
+        return 3 if self._bounded_knowledge() else 2
+
     def _model_knowledge_ids(self, state):
         if not self._bounded_knowledge():
             return {row["id"] for row in self._knowledge(state)}
@@ -89,7 +93,7 @@ class RuleSynthesis:
         self._phase("generate_rule")
         s = self.service
         attempt = state.get("attempt", 0) + 1
-        if attempt > 2:
+        if attempt > self.attempt_limit:
             raise AuditError("规则候选尝试预算已耗尽")
         context = self._context(state)
         if self._bounded_knowledge():
@@ -415,5 +419,6 @@ class RuleSynthesis:
         s.repository.active(s.execution_id)
         diagnostic = json.loads((self._pack(state) / "diagnostic.json").read_text())
         raise AuditError(
-            f"规则验证未通过，已保留两次草稿。最后一次诊断：{diagnostic['message']}"
+            f"规则验证未通过，已保留 {state['attempt']} 次草稿。"
+            f"最后一次诊断：{diagnostic['message']}"
         )

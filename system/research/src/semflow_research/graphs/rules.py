@@ -43,7 +43,11 @@ def add_generation_nodes(graph, service, *, _kernel):
     def retry_or(state, success):
         if state["draft_ok"]:
             return success
-        return "generate_rule" if state["attempt"] < 2 else "attempts_exhausted"
+        return (
+            "generate_rule"
+            if state["attempt"] < synthesis.attempt_limit
+            else "attempts_exhausted"
+        )
 
     graph.add_conditional_edges(
         "compile_draft",

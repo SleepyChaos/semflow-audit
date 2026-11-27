@@ -1,4 +1,4 @@
-"""Ground unresolved CodeQL member errors in the execution's pinned library."""
+"""Ground CodeQL resolution and type errors in the execution's pinned library."""
 
 import re
 
@@ -6,6 +6,9 @@ from semflow_research.adapters.codeql.custom import fixed_dependencies
 
 UNRESOLVED_MEMBER = re.compile(
     r"\b(\w+)\(\) cannot be resolved for type (\w+(?:::\w+)*)\b"
+)
+INCOMPATIBLE_TYPES = re.compile(
+    r"\b(\w+(?:::\w+)*) is (?:not compatible|incompatible) with (\w+(?:::\w+)*)\b"
 )
 CLASS_DECLARATION = re.compile(
     r"^([ \t]*)(?:(?:abstract|private|final|deprecated)\s+)*class\s+(\w+)\b"
@@ -16,7 +19,13 @@ def compiler_api_feedback(language, log, *, _kernel):
     missing = dict.fromkeys(
         (qualified, member) for member, qualified in UNRESOLVED_MEMBER.findall(log)
     )
-    types = list(dict.fromkeys(qualified for qualified, _ in missing))[:4]
+    conflicts = list(dict.fromkeys(INCOMPATIBLE_TYPES.findall(log)))[:4]
+    types = list(
+        dict.fromkeys(
+            [qualified for qualified, _ in missing]
+            + [qualified for pair in conflicts for qualified in pair]
+        )
+    )[:4]
     feedback = {
         "status": "no_evidence",
         "unresolved_members": [
@@ -24,6 +33,9 @@ def compiler_api_feedback(language, log, *, _kernel):
             for qualified, member in missing
             if qualified in types
         ][:12],
+        "incompatible_types": [
+            {"actual": actual, "expected": expected} for actual, expected in conflicts
+        ],
     }
     if not types:
         return feedback

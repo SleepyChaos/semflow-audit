@@ -141,12 +141,16 @@ def test_retry_uses_exact_declaration_from_fixed_codeql_pack(tmp_path, monkeypat
     feedback = compiler_api.compiler_api_feedback(
         "python",
         "ERROR: getItem() cannot be resolved for type Syntax::Value\n"
-        "ERROR: getItem() cannot be resolved for type Syntax::Value\n",
+        "ERROR: getItem() cannot be resolved for type Syntax::Value\n"
+        "ERROR: Syntax::Value is not compatible with Flow::Node\n",
         _kernel=kernel,
     )
 
     assert feedback["unresolved_members"] == [
         {"type": "Syntax::Value", "member": "getItem"}
+    ]
+    assert feedback["incompatible_types"] == [
+        {"actual": "Syntax::Value", "expected": "Flow::Node"}
     ]
     assert feedback["declarations"] == [
         {
@@ -167,6 +171,34 @@ def test_fixture_diagnostic_reports_actual_and_declared_lines(tmp_path):
     }
     with pytest.raises(AuditError, match="config.py.*第 4 行.*共 3 行"):
         write_fixtures(tmp_path, "python", fixture)
+
+
+def test_new_rule_policy_uses_an_additional_automatic_compiler_retry(
+    research_case, settings, monkeypatch
+):
+    from semflow_contracts.runs import validate_spec
+    from semflow_research.rules import rule_synthesis
+
+    phases = []
+    install_substitutes(monkeypatch, phases)
+    original = rule_spec(research_case, settings).model_dump(mode="json")
+    original["inputs"]["generation"]["version"] = "2"
+    spec = validate_spec(original)
+    compile_attempts = []
+
+    def compile_on_third_attempt(pack, log, *, _kernel):
+        compile_attempts.append(pack.name)
+        if len(compile_attempts) < 3:
+            raise AuditError("CodeQL fixture compiler error")
+
+    monkeypatch.setattr(rule_synthesis, "compile_query", compile_on_third_attempt)
+    result = execute(
+        spec, prepare(spec, root=research_case.ledger.root, settings=settings)
+    )
+
+    assert result.execution_status == "awaiting_input", result.failure
+    assert compile_attempts == ["draft-0", "draft-1", "draft-2"]
+    assert phases.count("generate_rule") == 3
 
 
 def test_rejected_fixtures_finish_without_technical_validation(
