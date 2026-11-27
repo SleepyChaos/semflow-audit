@@ -28,7 +28,7 @@ export function RepairPanel({
   stages: StageRun[]
   modelReady: boolean
 }) {
-  const [selected, setSelected] = useState<string[]>([])
+  const [selected, setSelected] = useState<string[]>()
   const [focused, setFocused] = useState("")
   const [recordId, setRecordId] = useState("")
   const [engine, setEngine] = useState<"native" | "openhands">("native")
@@ -70,7 +70,8 @@ export function RepairPanel({
       row.classification?.status === "confirmed" ||
       (!row.classification && row.status === "confirmed"),
   )
-  const targets = selected.filter((id) =>
+  const defaultTargets = confirmed.length === 1 ? [confirmed[0].id] : []
+  const targets = (selected ?? defaultTargets).filter((id) =>
     confirmed.some((row) => row.id === id),
   )
   const suite = targets.length
@@ -238,7 +239,7 @@ export function RepairPanel({
                 ) : (
                   <div className="downstream-empty">
                     <h4>该漏洞尚未生成补丁</h4>
-                    <p>勾选左侧目标后，使用上方“生成修复补丁”开始修复。</p>
+                    <p>核对左侧选中的目标后，使用上方“生成修复补丁”开始修复。</p>
                   </div>
                 )}
               </>

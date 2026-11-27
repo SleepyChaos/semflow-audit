@@ -16,20 +16,26 @@ test("仅待确认候选可导出报告，但必须先确认再修复", async ({
   await page.getByRole("link", { name: "查看复核结果" }).click()
   await expect(page).toHaveURL(/stage=review/)
 })
-test("选择确认候选发送隔离验证选项和 ID", async ({ page }) => {
+test("唯一确认候选自动选中，允许取消并发送隔离验证选项", async ({ page }) => {
   await mockAuditApi(page, {
     "/audits/task-1/candidates": [{ ...candidate, status: "confirmed" }],
   })
   await page.goto("/audits/task-1?stage=repair")
-  await page
-    .getByRole("checkbox", { name: candidate.title, exact: true })
-    .check()
+  const target = page.getByRole("checkbox", {
+    name: `选择修复：${candidate.title}`,
+  })
+  const start = page.getByRole("button", { name: /^生成修复补丁(?:（\d+ 项）)?$/ })
+  await expect(target).toBeChecked()
   await expect(page.getByText("已选 1 / 1", { exact: true })).toBeVisible()
+  await target.uncheck()
+  await expect(start).toBeDisabled()
+  await target.check()
   const sent = page.waitForRequest(
     (r) => r.url().endsWith("/task-1/repair") && r.method() === "POST",
   )
-  await page.getByRole("button", { name: "生成修复补丁" }).click()
+  await start.click()
   expect((await sent).postDataJSON()).toEqual({
+    engine: "native",
     candidate_ids: ["candidate-1"],
     allowed_paths: [],
     validation_profile: "syntax",
