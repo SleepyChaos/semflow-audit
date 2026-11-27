@@ -63,7 +63,7 @@ def prime_source_pages(evidence, materials, entries, include_related=False):
     return list({r["id"]: r for r in collected}.values())
 
 
-def gather_review_tool(service, context, call, *, _kernel):
+def gather_review_tool(service, context, call):
     requested = call
     pagination = None
     if call["name"] == "read_source":
@@ -120,7 +120,7 @@ def gather_review_tool(service, context, call, *, _kernel):
         context = observe_tool(context, call, previous, reused=True)
     else:
         context = ReviewService.gather(
-            service, {"context": context, "response": {"tool": call}}, _kernel=_kernel
+            service, {"context": context, "response": {"tool": call}}
         )["context"]
         data = next(
             r

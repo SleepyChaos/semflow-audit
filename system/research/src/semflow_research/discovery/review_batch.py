@@ -52,19 +52,18 @@ def response_schema(version, final_only):
     return FinalUnifiedReviewResponse if final_only else UnifiedReviewResponse
 
 
-def gather(service, context, response, *, _kernel):
+def gather(service, context, response):
     call = response.tool.model_dump()
     if service.execution.method_version in MODERN_VERSIONS:
         from semflow_research.discovery.review_tools import gather_review_tool
 
-        return gather_review_tool(service, context, call, _kernel=_kernel)
+        return gather_review_tool(service, context, call)
     previous = reused_read(context, call)
     if previous is not None:
         return observe_tool(context, call, previous, reused=True)
     context = ReviewService.gather(
         service,
         {"context": context, "response": response.model_dump(mode="json")},
-        _kernel=_kernel,
     )["context"]
     data = next(
         r
@@ -130,7 +129,7 @@ def inspect_batch(
             )
             service.repository.active(service.execution_id)
             if response.action != "final":
-                context = gather(service, context, response, _kernel=_kernel)
+                context = gather(service, context, response)
                 continue
             try:
                 result = save_batch(

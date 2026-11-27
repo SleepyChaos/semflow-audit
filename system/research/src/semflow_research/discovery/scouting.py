@@ -197,7 +197,7 @@ class ScoutService:
 
                 if call["name"] not in {"read_source", "search_source", "callers"}:
                     raise AuditError("粗筛只允许源码读取、搜索和调用线索工具")
-                context = gather_review_tool(self, context, call, _kernel=_kernel)
+                context = gather_review_tool(self, context, call)
                 continue
             previous = reused_read(context, call)
             data = previous or source_tool(self.evidence, call)

@@ -1,8 +1,45 @@
+from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 from semflow_contracts.errors import ResearchError
 from semflow_research.runtime.artifacts import LocalArtifacts
+
+
+def test_fresh_discovery_tool_read_records_returned_source(tmp_path):
+    from semflow_research.discovery.review_tools import gather_review_tool
+
+    path = tmp_path / "module.py"
+    path.write_text("value = 7\n")
+    evidence = Mock()
+    evidence.allowed.return_value = path
+    evidence.read.return_value = {
+        "id": "read-evidence",
+        "kind": "code",
+        "reference": {"file": "module.py", "start_line": 1, "end_line": 1},
+        "content": path.read_text(),
+    }
+    records = Mock()
+    records.get.return_value.result = {}
+    service = SimpleNamespace(
+        _kernel=object(),
+        repository=records,
+        evidence=evidence,
+        execution_id="test-execution",
+        inputs=SimpleNamespace(max_context_chars=10000),
+    )
+    arguments = {"file": "module.py", "start_line": 1, "end_line": 1}
+    result = gather_review_tool(
+        service,
+        {"evidence": [], "tool_trace": [], "anchors": []},
+        {"name": "read_source", "arguments": arguments},
+    )
+
+    evidence.read.assert_called_once_with(**arguments)
+    assert result["evidence"] == [evidence.read.return_value]
+    assert result["tool_trace"][0]["evidence_id"] == "read-evidence"
+    assert result["latest_tool_observation"]["pagination"]["complete_requested_range"]
 
 
 def test_real_code_evidence_has_verified_source_and_byte_identity(research_case):

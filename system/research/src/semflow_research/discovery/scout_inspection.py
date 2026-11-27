@@ -310,7 +310,7 @@ def inspect_unit(service, project, unit, call_limit, *, _kernel):
         previous = context
         try:
             proposed = gather_review_tool(
-                service, context, response.tool.model_dump(), _kernel=_kernel
+                service, context, response.tool.model_dump()
             )
         except (ExecutionCancelled, AuditCancelled):
             raise
