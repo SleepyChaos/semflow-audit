@@ -15,6 +15,7 @@ from app.persistence.stage_models import RepairRecord, StageRun
 from app.persistence.stage_repository import StageRepository
 from app.services.context_materials import digest, save_json
 from app.services.repair_integrity import verify_acceptance
+from app.services.verification_cache import comparison_key, find_stage, save_key
 from app.services.verification_results import compare_runs
 from app.services.verification_suites import candidate_scope, read_suite, target_ids
 
@@ -75,6 +76,26 @@ class ComparisonService:
         if identity != self.stage.inputs["identity"]:
             raise AuditError("排队期间材料发生变化，请新建对比")
         image_id = resolve_image(suite_stage.result["image"])
+        cached = find_stage(
+            self.stage.audit_id,
+            "verification",
+            comparison_key(identity, image_id),
+        )
+        if cached is not None:
+            result = cached.result
+            save_json(self.directory / "comparison.json", result)
+            save_key(
+                self.stage_id,
+                "verification",
+                comparison_key(identity, image_id),
+            )
+            self.repository.update(
+                self.stage_id,
+                status="completed",
+                phase="verification_ready",
+                result=result,
+            )
+            return
         runs = []
         for index in range(2):
             pair = {}
@@ -107,6 +128,11 @@ class ComparisonService:
         }
         result["receipt_hash"] = digest(result)
         save_json(self.directory / "comparison.json", result)
+        save_key(
+            self.stage_id,
+            "verification",
+            comparison_key(identity, image_id),
+        )
         self.repository.update(
             self.stage_id, status="completed", phase="verification_ready", result=result
         )

@@ -6,7 +6,7 @@ from uuid import UUID
 from sqlmodel import Session
 
 from app.adapters.artifacts import ArtifactStore
-from app.adapters.repair.verification_runner import NODE_REPORTER
+from app.adapters.repair.verification_runner import NODE_REPORTER, resolve_image
 from app.adapters.snapshot import snapshot_digest
 from app.contracts.verification import VerificationSuite
 from app.core.audit_config import audit_settings
@@ -18,6 +18,7 @@ from app.persistence.stage_repository import StageRepository
 from app.services.context_materials import candidate_materials, digest, save_json
 from app.services.evidence import EvidenceService
 from app.services.report_materials import redact
+from app.services.verification_cache import find_stage, save_key, suite_key
 
 PYTEST_CONFIG = "[pytest]\n"
 
@@ -138,6 +139,37 @@ class SuiteService:
         source = EvidenceService(str(stage.audit_id), self.stage_id, [])
         if snapshot_digest(source.root) != source.audit.snapshot_hash:
             raise AuditError("原始快照变化，不能生成测试")
+        image = resolve_image(
+            stage.inputs.get("image") or image_default(source.audit.language)
+        )
+        cache = find_stage(
+            stage.audit_id,
+            "verification_suite",
+            suite_key(
+                source.audit.snapshot_hash,
+                [str(row.id) for row in targets],
+                image,
+            ),
+        )
+        if cache is not None:
+            suite = VerificationSuite.model_validate(cache.result["suite"])
+            result = freeze_suite(stage, suite, image, "ai_generated")
+            save_key(
+                stage.id,
+                "verification_suite",
+                suite_key(
+                    source.audit.snapshot_hash,
+                    [str(row.id) for row in targets],
+                    image,
+                ),
+            )
+            self.repository.update(
+                self.stage_id,
+                status="completed",
+                phase="verification_suite_ready",
+                result=result,
+            )
+            return
         evidence = candidate_materials(source, targets)
         files = {}
         for target in targets:
@@ -189,7 +221,16 @@ class SuiteService:
                 "instruction": "Regenerate the complete executable suite. Its security cases must cover every required_candidate_id exactly within the authorized set; one case may cite duplicate candidates for the same actual behavior. Do not drop assertions, skip tests or alter the implementation.",
             }
         result = freeze_suite(
-            stage, suite, stage.inputs.get("image", ""), "ai_generated"
+            stage, suite, image, "ai_generated"
+        )
+        save_key(
+            stage.id,
+            "verification_suite",
+            suite_key(
+                source.audit.snapshot_hash,
+                [str(row.id) for row in targets],
+                image,
+            ),
         )
         self.repository.update(
             self.stage_id,
