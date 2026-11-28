@@ -40,7 +40,9 @@ export function RepairActions({
       if (kind === "suite")
         return generateVerificationSuite(auditId, {
           candidate_ids: record!.candidate_ids,
-          image: suite?.image ?? "",
+          // The API uses an empty image to resolve the current validator default.
+          // Existing suites retain their own frozen image for comparison.
+          image: "",
           requirements: "",
         })
       if (kind === "verify") return verifyRepair(record!.id, suiteId!)

@@ -42,6 +42,49 @@ test("唯一确认候选自动选中，允许取消并发送隔离验证选项",
     rescan: true,
   })
 })
+test("重新生成验收测试时使用平台当前镜像", async ({ page }) => {
+  await mockAuditApi(page, {
+    "/audits/task-1/candidates": [{ ...candidate, status: "confirmed" }],
+    "/audits/task-1/repairs": [
+      {
+        id: "repair-1",
+        stage_id: "stage-1",
+        candidate_ids: ["candidate-1"],
+        changes: [],
+        validation: {},
+        status: "checks_passed",
+      },
+    ],
+    "/audits/task-1/verification-suites": [
+      {
+        id: "suite-old",
+        image: "sha256:" + "1".repeat(64),
+        candidate_ids: ["candidate-1"],
+        suite: {
+          title: "固定测试",
+          summary: "配置回归",
+          files: {},
+          cases: [],
+          assumptions: [],
+        },
+      },
+    ],
+  })
+  await page.goto("/audits/task-1?stage=repair")
+  await expect(
+    page.getByRole("button", { name: "修复前后对比", exact: true }),
+  ).toBeEnabled()
+  const sent = page.waitForRequest(
+    (r) => r.url().endsWith("/verification-suites/generate") && r.method() === "POST",
+  )
+  await page.getByRole("button", { name: "生成验收测试", exact: true }).click()
+  expect((await sent).postDataJSON()).toEqual({
+    candidate_ids: ["candidate-1"],
+    image: "",
+    requirements: "",
+  })
+})
+
 test("报告未生成补丁即可下载；接受失败保留审阅理由", async ({ page }) => {
   await mockAuditApi(page, {
     "/audits/task-1/repairs": [
