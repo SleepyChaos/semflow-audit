@@ -23,6 +23,9 @@ from semflow_research.adapters.codeql.model_spec import generate_framework_spec
 from semflow_research.adapters.codeql.rule_spec import generate_from_spec
 from semflow_research.adapters.codeql.type_probe import probe_types
 from semflow_research.domain.errors import AuditError, ExecutionCancelled
+from semflow_research.rules.deterministic_templates import (
+    hardcoded_credentials_response,
+)
 from semflow_research.rules.rule_drafts import save_candidate, save_diagnostic
 from semflow_research.state.models import RuleVersion
 
@@ -88,6 +91,11 @@ class RuleSynthesis:
             ]
         return state["knowledge"]
 
+    def _deterministic_retry(self, context, attempt):
+        if attempt < 2 or not context.get("compiler_feedback"):
+            return None
+        return hardcoded_credentials_response(context)
+
     def propose(self, state):
         _kernel = self._kernel
         self._phase("generate_rule")
@@ -147,7 +155,13 @@ class RuleSynthesis:
             generate_grounded_spec,
         )
 
-        if (
+        response = self._deterministic_retry(context, attempt)
+        if response is not None:
+            provenance = {
+                "coverage": "deterministic_template",
+                "reason": "Repeated compiler feedback selected a bounded defensive template; normal compile, fixture, replay and human approval gates remain active.",
+            }
+        elif (
             s.execution.method_version in {"7", "8"}
             and s.experiment.get("generation_constraint", True)
             and can_constrain(context, strict_scope=s.execution.method_version == "8")

@@ -15,6 +15,9 @@ from semflow_research.public.actions import approve
 from semflow_research.public.rules import execute
 from semflow_research.public.runs import inspect, resume
 from semflow_research.public.runtime import prepare
+from semflow_research.rules.deterministic_templates import (
+    hardcoded_credentials_response,
+)
 from semflow_research.rules.rule_context import bound_rule_context, rule_model_chars
 
 
@@ -220,6 +223,26 @@ def test_compiler_feedback_preserves_unbound_variable_diagnostics(tmp_path):
     assert feedback["status"] == "completed"
     assert feedback["unbound_variables"] == ["name"]
     assert "Bind each name" in feedback["note"]
+
+
+def test_deterministic_hardcoded_credential_template_is_bounded():
+    response = hardcoded_credentials_response(
+        {
+            "language": "python",
+            "purpose": "vulnerability_detector",
+            "requirement": "CWE-798 hardcoded credentials",
+            "output_contract": {"knowledge_ids": [str(uuid4())]},
+            "compiler_feedback": {
+                "structured_diagnostics": {"unbound_variables": ["name"]}
+            },
+        }
+    )
+
+    assert response is not None
+    assert response.strategy == "new_query"
+    assert "StringLiteral" in response.query
+    assert response.positive.expected == [{"file": "config.py", "line": 1}]
+    assert response.negative.expected == []
 
 
 def test_fixture_diagnostic_reports_actual_and_declared_lines(tmp_path):
