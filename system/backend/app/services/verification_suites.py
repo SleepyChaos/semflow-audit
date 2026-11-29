@@ -59,6 +59,18 @@ def suite_identity(result):
     }
 
 
+def cache_identity(stage, snapshot: str, candidate_ids: list[str], image: str) -> str:
+    policy = stage.model_config_snapshot
+    return suite_key(
+        snapshot,
+        candidate_ids,
+        image,
+        requirements=stage.inputs.get("requirements", ""),
+        prompt_version=stage.prompt_version,
+        model=policy.get("model", ""),
+    )
+
+
 def freeze_suite(stage, suite, image, origin):
     audit = AuditRepository().get(str(stage.audit_id))
     candidate_scope(
@@ -142,27 +154,21 @@ class SuiteService:
         image = resolve_image(
             stage.inputs.get("image") or image_default(source.audit.language)
         )
+        key = cache_identity(
+            stage,
+            source.audit.snapshot_hash,
+            [str(row.id) for row in targets],
+            image,
+        )
         cache = find_stage(
             stage.audit_id,
             "verification_suite",
-            suite_key(
-                source.audit.snapshot_hash,
-                [str(row.id) for row in targets],
-                image,
-            ),
+            key,
         )
         if cache is not None:
-            suite = VerificationSuite.model_validate(cache.result["suite"])
+            _, suite, _ = read_suite(cache.id, stage.audit_id)
             result = freeze_suite(stage, suite, image, "ai_generated")
-            save_key(
-                stage.id,
-                "verification_suite",
-                suite_key(
-                    source.audit.snapshot_hash,
-                    [str(row.id) for row in targets],
-                    image,
-                ),
-            )
+            save_key(stage.id, "verification_suite", key)
             self.repository.update(
                 self.stage_id,
                 status="completed",
@@ -220,18 +226,8 @@ class SuiteService:
                 "unexpected_candidate_ids": sorted(all_ids - expected),
                 "instruction": "Regenerate the complete executable suite. Its security cases must cover every required_candidate_id exactly within the authorized set; one case may cite duplicate candidates for the same actual behavior. Do not drop assertions, skip tests or alter the implementation.",
             }
-        result = freeze_suite(
-            stage, suite, image, "ai_generated"
-        )
-        save_key(
-            stage.id,
-            "verification_suite",
-            suite_key(
-                source.audit.snapshot_hash,
-                [str(row.id) for row in targets],
-                image,
-            ),
-        )
+        result = freeze_suite(stage, suite, image, "ai_generated")
+        save_key(stage.id, "verification_suite", key)
         self.repository.update(
             self.stage_id,
             status="completed",

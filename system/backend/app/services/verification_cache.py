@@ -15,19 +15,32 @@ from app.persistence.stage_models import StageRun
 from app.services.context_materials import digest
 
 
-def suite_key(snapshot: str, candidate_ids: list[str], image: str) -> str:
+def suite_key(
+    snapshot: str,
+    candidate_ids: list[str],
+    image: str,
+    *,
+    requirements: str = "",
+    prompt_version: str = "1",
+    model: str = "",
+) -> str:
     return digest(
         {
             "kind": "verification_suite",
             "snapshot": snapshot,
             "candidate_ids": sorted(map(str, candidate_ids)),
             "image": image,
+            "requirements": requirements,
+            "prompt_version": prompt_version,
+            "model": model,
         }
     )
 
 
 def comparison_key(identity: dict, image_id: str) -> str:
-    return digest({"kind": "verification_comparison", "identity": identity, "image": image_id})
+    return digest(
+        {"kind": "verification_comparison", "identity": identity, "image": image_id}
+    )
 
 
 def _key_path(stage_id, kind: str) -> Path:
@@ -37,7 +50,9 @@ def _key_path(stage_id, kind: str) -> Path:
 def save_key(stage_id, kind: str, key: str) -> None:
     path = _key_path(stage_id, kind)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"key": key}, sort_keys=True), encoding="utf-8")
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps({"key": key}, sort_keys=True), encoding="utf-8")
+    temporary.replace(path)
 
 
 def find_stage(audit_id, kind: str, key: str) -> StageRun | None:
@@ -55,7 +70,7 @@ def find_stage(audit_id, kind: str, key: str) -> StageRun | None:
             path = _key_path(row.id, kind)
             try:
                 saved = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+            except OSError, ValueError:
                 continue
             if saved.get("key") == key:
                 session.expunge(row)

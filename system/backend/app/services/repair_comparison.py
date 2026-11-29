@@ -57,6 +57,22 @@ def comparison_materials(record, suite_id):
     return identity, original, patched, suite_stage, suite, tests
 
 
+def reusable_result(result: dict, identity: dict, image_id: str) -> bool:
+    if (
+        result.get("status") != "passed"
+        or result.get("identity") != identity
+        or result.get("image_id") != image_id
+    ):
+        return False
+    receipt_hash = result.get("receipt_hash")
+    if not isinstance(receipt_hash, str):
+        return False
+    without_hash = {
+        key: value for key, value in result.items() if key != "receipt_hash"
+    }
+    return digest(without_hash) == receipt_hash
+
+
 class ComparisonService:
     def __init__(self, stage_id):
         self.stage_id = stage_id
@@ -81,7 +97,7 @@ class ComparisonService:
             "verification",
             comparison_key(identity, image_id),
         )
-        if cached is not None:
+        if cached is not None and reusable_result(cached.result, identity, image_id):
             result = cached.result
             save_json(self.directory / "comparison.json", result)
             save_key(
