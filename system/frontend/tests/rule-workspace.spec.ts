@@ -53,9 +53,8 @@ test("未通过验收不能发布；发布规则可用于新审计", async ({ pa
       .filter({ hasText: "独立测试" })
       .getByText("未运行"),
   ).toBeVisible()
-  await expect(
-    page.getByRole("button", { name: "完成全部验收后可发布" }),
-  ).toBeDisabled()
+  await expect(page.getByText("尚不可发布", { exact: true })).toBeVisible()
+  await expect(page.getByRole("button", { name: "发布此版本" })).toHaveCount(0)
   await page.unroute("**/api/v1/**")
   await mockAuditApi(page, { "/rules/": [{ ...rule, status: "published" }] })
   await page.reload()
@@ -82,6 +81,7 @@ test("草稿只有执行等待确认时才显示样本批准", async ({ page }) 
     ],
   })
   await page.reload()
+  await page.getByText("确认样本并继续验收", { exact: true }).click()
   await expect(
     page.getByRole("button", { name: "批准样本并运行真实验收" }),
   ).toBeVisible()
@@ -109,6 +109,7 @@ test("样本批准和项目根因确认保留各自接口参数", async ({ page 
     ],
   })
   await page.goto("/rules")
+  await page.getByText("确认样本并继续验收", { exact: true }).click()
   await page.getByLabel("样本确认理由").fill("已核实正例报警且转义反例不报警")
   const approval = page.waitForRequest((r) =>
     r.url().endsWith("/rule-1/approve-fixtures"),
@@ -117,14 +118,18 @@ test("样本批准和项目根因确认保留各自接口参数", async ({ page 
   expect((await approval).postDataJSON()).toEqual({
     reason: "已核实正例报警且转义反例不报警",
   })
-  await page.getByLabel("对应目标根因的结果").selectOption("finding-1")
-  await page
+  const replayReview = page.locator("details.result-action-review").filter({
+    hasText: "项目复测与根因确认",
+  })
+  await replayReview.getByText("项目复测与根因确认", { exact: true }).click()
+  await replayReview.getByLabel("对应目标根因的结果").selectOption("finding-1")
+  await replayReview
     .getByLabel("根因与路径确认依据")
     .fill("请求参数到未转义HTML响应的路径相同")
   const confirmation = page.waitForRequest((r) =>
     r.url().endsWith("/rule-1/confirm-project-match"),
   )
-  await page.getByRole("button", { name: "确认新规则补上此漏洞" }).click()
+  await replayReview.getByRole("button", { name: "确认新规则补上此漏洞" }).click()
   expect((await confirmation).postDataJSON()).toEqual({
     finding_id: "finding-1",
     reason: "请求参数到未转义HTML响应的路径相同",
