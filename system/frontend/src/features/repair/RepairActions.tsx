@@ -5,6 +5,7 @@ import { acceptRepair, downloadDiff, type RepairRecord } from "@/api/stages"
 import {
   generateVerificationSuite,
   getVerificationSuites,
+  matchesVerificationTargets,
   verifyRepair,
 } from "@/api/verification"
 import { Button } from "@/components/ui/button"
@@ -12,11 +13,13 @@ import { Button } from "@/components/ui/button"
 export function RepairActions({
   auditId,
   record,
+  preferredSuiteId,
   busy,
   modelReady,
 }: {
   auditId: string
   record?: RepairRecord
+  preferredSuiteId: string
   busy: boolean
   modelReady: boolean
 }) {
@@ -26,12 +29,14 @@ export function RepairActions({
     queryFn: () => getVerificationSuites(auditId),
     refetchInterval: busy ? 2500 : false,
   })
-  const suite =
+  const available =
     record &&
-    suites.data?.find((row) =>
-      record.candidate_ids.every((id) => row.candidate_ids.includes(id)),
+    suites.data?.filter((row) =>
+      matchesVerificationTargets(row, record.candidate_ids),
     )
-  const suiteId = suite?.id || record?.comparison?.identity?.suite_id
+  const suiteId =
+    available?.find((row) => row.id === preferredSuiteId)?.id ??
+    available?.[0]?.id
   const applicationFailed =
     (record?.validation.application as { status?: string } | undefined)
       ?.status === "failed"

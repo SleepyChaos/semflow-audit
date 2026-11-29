@@ -12,9 +12,7 @@ test("仅待确认候选可导出报告，但必须先确认再修复", async ({
   await expect(
     page.getByRole("button", { name: "生成修复补丁" }),
   ).toBeDisabled()
-  await expect(page.getByText("还没有可修复的真实漏洞")).toBeVisible()
-  await page.getByRole("link", { name: "查看复核结果" }).click()
-  await expect(page).toHaveURL(/stage=review/)
+  await expect(page.getByRole("heading", { name: "暂无可修复的真实漏洞" })).toBeVisible()
 })
 test("唯一确认候选自动选中，允许取消并发送隔离验证选项", async ({ page }) => {
   await mockAuditApi(page, {
@@ -24,7 +22,9 @@ test("唯一确认候选自动选中，允许取消并发送隔离验证选项",
   const target = page.getByRole("checkbox", {
     name: `选择修复：${candidate.title}`,
   })
-  const start = page.getByRole("button", { name: /^生成修复补丁(?:（\d+ 项）)?$/ })
+  const start = page.getByRole("button", {
+    name: /^生成修复补丁(?:（\d+ 项）)?$/,
+  })
   await expect(target).toBeChecked()
   await expect(page.getByText("已选 1 / 1", { exact: true })).toBeVisible()
   await target.uncheck()
@@ -59,6 +59,7 @@ test("重新生成验收测试时使用平台当前镜像", async ({ page }) => 
       {
         id: "suite-old",
         image: "sha256:" + "1".repeat(64),
+        suite_hash: "fixed-suite-hash",
         candidate_ids: ["candidate-1"],
         suite: {
           title: "固定测试",
@@ -75,7 +76,9 @@ test("重新生成验收测试时使用平台当前镜像", async ({ page }) => 
     page.getByRole("button", { name: "修复前后对比", exact: true }),
   ).toBeEnabled()
   const sent = page.waitForRequest(
-    (r) => r.url().endsWith("/verification-suites/generate") && r.method() === "POST",
+    (r) =>
+      r.url().endsWith("/verification-suites/generate") &&
+      r.method() === "POST",
   )
   await page.getByRole("button", { name: "生成验收测试", exact: true }).click()
   expect((await sent).postDataJSON()).toEqual({
@@ -85,8 +88,77 @@ test("重新生成验收测试时使用平台当前镜像", async ({ page }) => 
   })
 })
 
-test("报告未生成补丁即可下载；接受失败保留审阅理由", async ({ page }) => {
+test("导入项目验收测试后，对当前补丁使用精确匹配的测试集", async ({ page }) => {
+  const suite = {
+    title: "团队配置回归",
+    summary: "检查安全配置和正常应用启动行为",
+    language: "python",
+    files: { "test_config.py": "# team-reviewed configuration checks" },
+    cases: [],
+    assumptions: [],
+  }
+  const imported = {
+    id: "suite-imported",
+    candidate_ids: ["candidate-1"],
+    image: "project-validator:local",
+    suite_hash: "suite-imported-hash",
+    suite,
+  }
   await mockAuditApi(page, {
+    "/audits/task-1/candidates": [{ ...candidate, status: "confirmed" }],
+    "/audits/task-1/repairs": [
+      {
+        id: "repair-1",
+        stage_id: "stage-1",
+        candidate_ids: ["candidate-1"],
+        changes: [],
+        validation: {},
+        status: "needs_review",
+      },
+    ],
+  })
+  let ready = false
+  await page.route("**/verification-suites", (route) =>
+    route.fulfill({
+      json: [
+        {
+          ...imported,
+          id: "suite-oversized",
+          candidate_ids: ["candidate-1", "candidate-2"],
+        },
+        ...(ready ? [imported] : []),
+      ],
+    }),
+  )
+  const body = { suite, image: imported.image }
+  await page.route("**/verification-suites/import", (route) => {
+    expect(route.request().postDataJSON()).toEqual(body)
+    ready = true
+    return route.fulfill({ status: 201, json: { id: imported.id } })
+  })
+  await page.goto("/audits/task-1?stage=repair")
+  const compare = page.getByRole("button", {
+    name: "修复前后对比",
+    exact: true,
+  })
+  await expect(compare).toBeDisabled()
+  await page.getByText("项目验收测试", { exact: true }).click()
+  await page.getByText("导入团队已有测试集", { exact: true }).click()
+  await page
+    .getByRole("textbox", { name: "测试集 JSON" })
+    .fill(JSON.stringify(body))
+  await page.getByRole("button", { name: "导入测试集 JSON" }).click()
+  await expect(page.getByLabel("选择项目验收测试集")).toHaveValue(imported.id)
+  const sent = page.waitForRequest((r) =>
+    r.url().endsWith("/repairs/repair-1/verify"),
+  )
+  await compare.click()
+  expect((await sent).postDataJSON()).toEqual({ suite_id: imported.id })
+})
+
+test("可独立下载报告；接受冲突后仍可审阅补丁", async ({ page }) => {
+  await mockAuditApi(page, {
+    "/audits/task-1/candidates": [{ ...candidate, status: "confirmed" }],
     "/audits/task-1/repairs": [
       {
         id: "repair-1",
@@ -117,15 +189,15 @@ test("报告未生成补丁即可下载；接受失败保留审阅理由", async
   await page.route("**/repairs/repair-1/accept", (route) =>
     route.fulfill({ status: 409, json: { detail: "验证结果已变化" } }),
   )
-  await page
-    .getByLabel("补丁审阅理由")
-    .fill("已核实修改和语法验证但尚需人工复核")
-  await page.getByRole("checkbox", { name: "已审阅测试断言和前后结果" }).check()
-  await page.getByRole("button", { name: "接受此补丁" }).click()
+  const accept = page.getByRole("button", { name: "审阅后接受补丁" })
+  const sent = page.waitForRequest((r) => r.url().endsWith("/repairs/repair-1/accept"))
+  await accept.click()
+  expect((await sent).postDataJSON()).toMatchObject({
+    comparison_stage_id: "comparison-1",
+    test_reviewed: true,
+  })
   await expect(
     page.getByRole("alert").filter({ hasText: "验证结果已变化" }).first(),
   ).toBeVisible()
-  await expect(page.getByLabel("补丁审阅理由")).toHaveValue(
-    "已核实修改和语法验证但尚需人工复核",
-  )
+  await expect(accept).toBeEnabled()
 })

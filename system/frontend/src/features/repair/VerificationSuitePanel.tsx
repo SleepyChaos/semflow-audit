@@ -6,6 +6,7 @@ import {
   generateVerificationSuite,
   getVerificationSuites,
   importVerificationSuite,
+  matchesVerificationTargets,
 } from "@/api/verification"
 import { Button } from "@/components/ui/button"
 
@@ -36,10 +37,8 @@ export function VerificationSuitePanel({
     queryFn: () => getVerificationSuites(auditId),
     refetchInterval: busy || pendingId ? 2000 : false,
   })
-  const available = (suites.data ?? []).filter(
-    (item) =>
-      targets.length > 0 &&
-      targets.every((id) => item.candidate_ids.includes(id)),
+  const available = (suites.data ?? []).filter((item) =>
+    matchesVerificationTargets(item, targets),
   )
   const pending = stages.find((item) => item.id === pendingId)
   const selected = available.find((item) => item.id === suiteId)
@@ -77,7 +76,7 @@ export function VerificationSuitePanel({
   })
   return (
     <section className="verification-suite-panel" aria-label="项目修复验收测试">
-      <h4>1. 准备这个项目的验收测试</h4>
+      <h4>准备这个项目的验收测试</h4>
       <p className="page-note">
         测试会固定下来，对原始代码和补丁副本各运行两次。每个修复目标都需要安全测试，另需正常功能测试。AI
         生成的是待审阅草案。
@@ -116,7 +115,7 @@ export function VerificationSuitePanel({
           value={selected ? suiteId : ""}
           onChange={(event) => onSelect(event.target.value)}
         >
-          <option value="">未选择；只能生成补丁草稿，不能确认修复</option>
+          {!available.length && <option value="">暂无匹配的固定测试集</option>}
           {available.map((item) => (
             <option key={item.id} value={item.id}>
               {item.suite.title}

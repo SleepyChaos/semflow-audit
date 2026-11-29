@@ -10,13 +10,17 @@ import {
   type StageRun,
   startStage,
 } from "@/api/stages"
-import { getVerificationSuites } from "@/api/verification"
+import {
+  getVerificationSuites,
+  matchesVerificationTargets,
+} from "@/api/verification"
 import { Button } from "@/components/ui/button"
 import { currentReviewCandidates } from "@/features/ai-review/review-status"
 import { StageHistory } from "@/features/stages/StageHistory"
 import { RepairActions } from "./RepairActions"
 import { RepairCard } from "./RepairCard"
 import { RepairProgressBadges, RepairTargets } from "./RepairTargets"
+import { VerificationSuitePanel } from "./VerificationSuitePanel"
 import { repairProgressState } from "./repair-progress"
 
 export function RepairPanel({
@@ -31,6 +35,7 @@ export function RepairPanel({
   const [selected, setSelected] = useState<string[]>()
   const [focused, setFocused] = useState("")
   const [recordId, setRecordId] = useState("")
+  const [preferredSuiteId, setPreferredSuiteId] = useState("")
   const [engine, setEngine] = useState<"native" | "openhands">("native")
   const cache = useQueryClient()
   const busy = stages.some((stage) =>
@@ -74,11 +79,12 @@ export function RepairPanel({
   const targets = (selected ?? defaultTargets).filter((id) =>
     confirmed.some((row) => row.id === id),
   )
-  const suite = targets.length
-    ? suites.data?.find((row) =>
-        targets.every((id) => row.candidate_ids.includes(id)),
-      )
-    : undefined
+  const prepareSuites = suites.data?.filter((row) =>
+    matchesVerificationTargets(row, targets),
+  )
+  const suite =
+    prepareSuites?.find((row) => row.id === preferredSuiteId) ??
+    prepareSuites?.[0]
   const current = confirmed.find((row) => row.id === focused) ?? confirmed[0]
   const records = [...(repairs.data ?? [])].sort((a, b) => {
     const time = (id: string) =>
@@ -150,6 +156,7 @@ export function RepairPanel({
             key={record?.id ?? "empty"}
             auditId={run.id}
             record={record}
+            preferredSuiteId={preferredSuiteId}
             busy={busy}
             modelReady={modelReady}
           />
@@ -164,6 +171,18 @@ export function RepairPanel({
             : "前后验证使用匹配的固定测试集。"}
         </p>
         {start.error && <p role="alert">{start.error.message}</p>}
+        <details>
+          <summary>项目验收测试</summary>
+          <VerificationSuitePanel
+            auditId={run.id}
+            targets={targets}
+            suiteId={suite?.id ?? ""}
+            onSelect={setPreferredSuiteId}
+            modelReady={modelReady}
+            busy={busy}
+            stages={stages}
+          />
+        </details>
       </section>
       {candidates.error || repairs.error ? (
         <p role="alert">

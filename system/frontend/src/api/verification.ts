@@ -23,6 +23,16 @@ export interface VerificationSuite {
     assumptions: string[]
   }
 }
+export function matchesVerificationTargets(
+  suite: VerificationSuite,
+  targets: readonly string[],
+) {
+  return (
+    targets.length > 0 &&
+    suite.candidate_ids.length === targets.length &&
+    targets.every((id) => suite.candidate_ids.includes(id))
+  )
+}
 export interface RepairComparison {
   status: string
   receipt_hash?: string
