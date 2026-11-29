@@ -24,6 +24,7 @@ from app.workflows.scouting import build_scout_graph
 from scripts.benchmarks.formal_baseline import run_one
 from scripts.benchmarks.formal_runtime import checkpoint_stage, register_audit
 from scripts.benchmarks.realvuln_prepare import save
+from semflow_research.discovery.specialized_detectors import scan_source
 from sqlmodel import Session
 
 
@@ -103,6 +104,9 @@ def static_result(row, output, config):
                 "findings": findings,
             }
         ]
+        result["specialized_observations"] = scan_source(
+            Path(row["source"]), row.get("language", "python")
+        )
     except Exception as exc:  # noqa: BLE001 - persist external scan failure
         result.update(
             status="failed", error_type=type(exc).__name__, error=str(exc)[:1000]

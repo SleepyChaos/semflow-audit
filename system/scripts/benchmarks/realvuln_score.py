@@ -8,6 +8,7 @@ import statistics
 import sys
 from pathlib import Path
 
+from scripts.benchmarks.realvuln_fn_diagnostics import diagnose_card
 from scripts.benchmarks.realvuln_prepare import save
 
 ARMS = ("codeql", "system_supported", "system_retained", "raw_union")
@@ -176,6 +177,11 @@ def main():
     parser.add_argument(
         "--partial", action="store_true", help="Explicitly label a progress score"
     )
+    parser.add_argument(
+        "--fn-diagnostics",
+        action="store_true",
+        help="Write per-FN coverage and matcher diagnostics",
+    )
     args = parser.parse_args()
     output = args.output.resolve()
     evaluator = output / "evaluator-only"
@@ -217,6 +223,17 @@ def main():
         )
         source = output / "sources" / project
         outputs, status = project_outputs(output, project, source)
+        system_dir = output / "system" / project
+        scout = (
+            read(system_dir / "scout.json")
+            if (system_dir / "scout.json").exists()
+            else {}
+        )
+        review = (
+            read(system_dir / "review.json")
+            if (system_dir / "review.json").exists()
+            else {}
+        )
         statuses.append({"project": project, **status})
         for arm in ARMS:
             matches = match_findings(outputs[arm], gold)
@@ -228,6 +245,22 @@ def main():
             card["normalized_findings"] = [f.__dict__ for f in outputs[arm]]
             rows[arm].append(card)
             save(output / "scores" / project / f"{arm}.json", card)
+            if args.fn_diagnostics:
+                candidates = scout.get("candidates", []) + review.get("candidates", [])
+                save(
+                    output / "fn-diagnostics" / project / f"{arm}.json",
+                    {
+                        "project": project,
+                        "arm": arm,
+                        "diagnostics": diagnose_card(
+                            card,
+                            coverage=scout.get("stage", {})
+                            .get("result", {})
+                            .get("coverage", {}),
+                            candidates=candidates,
+                        ),
+                    },
+                )
         for scanner, author_cards in author_rows.items():
             directory = evaluator / "scan-results" / project / scanner
             files = sorted(

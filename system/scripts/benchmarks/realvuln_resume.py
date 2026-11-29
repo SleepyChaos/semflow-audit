@@ -22,6 +22,10 @@ from scripts.benchmarks.formal_runtime import checkpoint_stage
 from scripts.benchmarks.realvuln_prepare import save
 from scripts.benchmarks.realvuln_run import read, stage, verify_implementation
 from scripts.benchmarks.realvuln_static_reuse import reuse_static
+from scripts.benchmarks.realvuln_window_queue import (
+    persist_queues,
+    project_from_stage_result,
+)
 from sqlmodel import Session, select
 
 
@@ -100,6 +104,13 @@ def resume_project(project, previous, output, config):
         }
         scout_usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
         save(directory / "scout.json", scout)
+    persist_queues(
+        output / "queues",
+        project,
+        project_from_stage_result(scout["stage"]["result"]),
+        scout["stage"]["result"],
+        scout["candidates"],
+    )
     review = checkpoint_stage(
         directory / "review.json",
         lambda: stage(
