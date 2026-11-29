@@ -206,7 +206,15 @@ def build_rule_context(synthesis, state, *, _kernel):
         for name in ("development_feedback", "type_feedback"):
             path = previous / f"{name}.json"
             if path.exists():
-                context[name] = json.loads(path.read_text())
+                value = json.loads(path.read_text())
+                context[name] = value
+                if name == "type_feedback":
+                    feedback = context.get("compiler_feedback")
+                    if isinstance(feedback, dict):
+                        context["compiler_feedback"] = {
+                            **feedback,
+                            "structured_diagnostics": value,
+                        }
         replay = previous / "project-replay.json"
         if replay.exists():
             context["project_feedback"] = json.loads(replay.read_text())
