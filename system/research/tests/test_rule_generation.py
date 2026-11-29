@@ -204,6 +204,24 @@ def test_retry_uses_exact_declaration_from_fixed_codeql_pack(tmp_path, monkeypat
     ]
 
 
+def test_compiler_feedback_preserves_unbound_variable_diagnostics(tmp_path):
+    kernel = SimpleNamespace(
+        settings=SimpleNamespace(
+            CODEQL_PACK_PATH=tmp_path,
+            PYTHON_QUERY_PACK="codeql/python-queries@1.6.0",
+        )
+    )
+    feedback = compiler_api.compiler_api_feedback(
+        "python",
+        "ERROR: 'name' is not bound to a value. (generated.ql:29,43-47)",
+        _kernel=kernel,
+    )
+
+    assert feedback["status"] == "completed"
+    assert feedback["unbound_variables"] == ["name"]
+    assert "Bind each name" in feedback["note"]
+
+
 def test_fixture_diagnostic_reports_actual_and_declared_lines(tmp_path):
     fixture = {
         "files": {"config.py": "enabled = False\n\nlimit = 1\n"},

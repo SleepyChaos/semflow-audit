@@ -13,6 +13,7 @@ INCOMPATIBLE_TYPES = re.compile(
 UNRESOLVED_TYPE = re.compile(
     r"\b(?:could not resolve type|could not resolve module) ([A-Za-z_]\w*(?:::\w+)*)\b"
 )
+UNBOUND_VARIABLE = re.compile(r"'([A-Za-z_]\w*)' is not bound to a value")
 CLASS_DECLARATION = re.compile(
     r"^([ \t]*)(?:(?:abstract|private|final|deprecated)\s+)*class\s+(\w+)\b"
 )
@@ -24,6 +25,7 @@ def compiler_api_feedback(language, log, *, _kernel):
     )
     conflicts = list(dict.fromkeys(INCOMPATIBLE_TYPES.findall(log)))[:4]
     missing_types = list(dict.fromkeys(UNRESOLVED_TYPE.findall(log)))[:8]
+    unbound = list(dict.fromkeys(UNBOUND_VARIABLE.findall(log)))[:8]
     types = list(
         dict.fromkeys(
             [qualified for qualified, _ in missing]
@@ -42,8 +44,14 @@ def compiler_api_feedback(language, log, *, _kernel):
             {"actual": actual, "expected": expected} for actual, expected in conflicts
         ],
         "unresolved_types": missing_types,
+        "unbound_variables": unbound,
     }
     if not types:
+        if unbound:
+            feedback.update(
+                status="completed",
+                note="Compiler reported unbound variables. Bind each name in an exists/where guard before using it in a predicate.",
+            )
         return feedback
 
     name = f"codeql/{language}-all"
