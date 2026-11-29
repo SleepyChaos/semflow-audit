@@ -46,6 +46,13 @@ def compiler_api_feedback(language, log, *, _kernel):
         "unresolved_types": missing_types,
         "unbound_variables": unbound,
     }
+    if conflicts:
+        feedback["repair_directive"] = (
+            "Repair the reported type relation before retrying. A class used with "
+            "instanceof must be compatible with the selected expression type. "
+            "Do not extend AstExtended::StringPart for a Python expression string "
+            "when StrConst is the selected type."
+        )
     if not types:
         if unbound:
             feedback.update(
