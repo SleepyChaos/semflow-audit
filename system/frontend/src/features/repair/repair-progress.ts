@@ -175,6 +175,15 @@ function verificationStep(
             : "验证未通过或证据不足，请查看具体结果",
       status: "attention",
     }
+  if (comparison?.status === "passed" && record?.acceptance_ready)
+    return {
+      ...step,
+      detail:
+        rescan === "needs_review"
+          ? "所列前后测试通过，接受补丁前请审阅 CodeQL 复扫结果"
+          : "所列安全与功能测试通过",
+      status: "done",
+    }
   if (syntax === "failed" || ["failed", "needs_review"].includes(rescan ?? ""))
     return {
       ...step,

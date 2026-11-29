@@ -156,6 +156,34 @@ test("导入项目验收测试后，对当前补丁使用精确匹配的测试�
   expect((await sent).postDataJSON()).toEqual({ suite_id: imported.id })
 })
 
+test("前后测试通过后，复扫提示不隐藏可审阅的交付步骤", async ({ page }) => {
+  await mockAuditApi(page, {
+    "/audits/task-1/candidates": [{ ...candidate, status: "confirmed" }],
+    "/audits/task-1/stages": [{
+      id: "repair-stage",
+      kind: "repair",
+      status: "completed",
+      created_at: "2026-11-29T08:00:00Z",
+      inputs: { candidate_ids: ["candidate-1"] },
+      result: {},
+      usage: {},
+    }],
+    "/audits/task-1/repairs": [{
+      id: "repair-1",
+      stage_id: "repair-stage",
+      candidate_ids: ["candidate-1"],
+      changes: [{ file: "app.py" }],
+      validation: { rescan: { status: "needs_review", patched_snapshot_hash: "patched" } },
+      status: "needs_review",
+      acceptance_ready: true,
+      comparison: { status: "passed", identity: { suite_id: "suite-1" } },
+    }],
+  })
+  await page.goto("/audits/task-1?stage=repair")
+  await expect(page.getByText("所列前后测试通过，接受补丁前请审阅 CodeQL 复扫结果").first()).toBeVisible()
+  await expect(page.getByRole("button", { name: "审阅后接受补丁" })).toBeEnabled()
+})
+
 test("可独立下载报告；接受冲突后仍可审阅补丁", async ({ page }) => {
   await mockAuditApi(page, {
     "/audits/task-1/candidates": [{ ...candidate, status: "confirmed" }],
