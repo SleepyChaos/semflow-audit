@@ -118,12 +118,52 @@ def test_rule_budget_preserves_exact_source_slots_and_previous_citations():
     bounded = bound_rule_context(context, 4900)
 
     assert bounded["knowledge"] == rows[1:4]
-    assert bounded["output_contract"]["knowledge_ids"] == ["previous", "helper", "example"]
+    assert bounded["output_contract"]["knowledge_ids"] == [
+        "previous",
+        "helper",
+        "example",
+    ]
     assert bounded["semantic_inspection"] == context["semantic_inspection"]
     assert context["knowledge"] == rows
     assert rule_model_chars(bounded) <= 4900
     with pytest.raises(AuditError, match="必需证据"):
         bound_rule_context(context, 250)
+
+
+def test_rule_retry_does_not_require_every_previous_citation_when_budget_is_tight():
+    rows = [
+        {
+            "id": f"reference-{index}",
+            "corpus": "reference",
+            "retrieval_slot": ["reference"],
+            "content": "长参考材料\n" * 500,
+        }
+        for index in range(3)
+    ]
+    rows.append(
+        {
+            "id": "example-1",
+            "corpus": "rule_example",
+            "retrieval_slot": ["rule_example"],
+            "content": "规则样例\n" * 500,
+        }
+    )
+    context = {
+        "knowledge": rows,
+        "output_contract": {"knowledge_ids": [row["id"] for row in rows]},
+        "semantic_inspection": {"evidence": ["原始源码"]},
+        "previous_candidate": {
+            "knowledge_ids": ["reference-0", "reference-1", "reference-2", "example-1"]
+        },
+        "compiler_feedback": {"message": "编译器反馈"},
+    }
+
+    bounded = bound_rule_context(context, 8000)
+
+    assert "reference-0" in bounded["output_contract"]["knowledge_ids"]
+    assert "example-1" in bounded["output_contract"]["knowledge_ids"]
+    assert len(bounded["knowledge"]) < len(rows)
+    assert rule_model_chars(bounded) <= 8000
 
 
 def test_retry_uses_exact_declaration_from_fixed_codeql_pack(tmp_path, monkeypatch):

@@ -78,12 +78,17 @@ def bound_rule_context(context, max_chars):
     previous_ids = set(
         (context.get("previous_candidate") or {}).get("knowledge_ids", [])
     )
-    selected = {row["id"] for row in rows if row["id"] in previous_ids}
-    slots = {
-        (row["corpus"], tuple(row.get("retrieval_slot") or ()))
-        for row in rows
-        if row["id"] in selected
-    }
+    selected = set()
+    slots = set()
+
+    # Keep one prior citation for each retrieval role first. A previous
+    # candidate may cite several records from the same role, but retaining all
+    # of them can crowd out the compiler feedback needed for a retry.
+    for row in rows:
+        slot = (row["corpus"], tuple(row.get("retrieval_slot") or ()))
+        if row["id"] in previous_ids and slot not in slots:
+            selected.add(row["id"])
+            slots.add(slot)
     for row in rows:
         slot = (row["corpus"], tuple(row.get("retrieval_slot") or ()))
         if slot not in slots:
@@ -111,7 +116,12 @@ def bound_rule_context(context, max_chars):
             "规则必需证据和检索材料超过上下文预算，请缩小目标范围",
             code="context_budget",
         )
-    for row in rows:
+    # Restore additional prior citations when they fit, then use any remaining
+    # retrieved records in rank order.
+    candidates = [
+        row for row in rows if row["id"] in previous_ids and row["id"] not in selected
+    ] + [row for row in rows if row["id"] not in previous_ids]
+    for row in candidates:
         if row["id"] in selected:
             continue
         expanded = view(selected | {row["id"]})
