@@ -52,7 +52,8 @@ def category(file: str) -> str:
     if (
         path.name in LOCKFILES
         or path.name.endswith((".min.js", ".min.css"))
-        or parts & {"vendor", "third_party", "third-party", "dist", "build"}
+        or parts
+        & (BLOCKED_PARTS | {"vendor", "third_party", "third-party", "dist", "build"})
         or (path.name == "activate_this.py")
     ):
         return "third_party_or_generated"
@@ -60,7 +61,14 @@ def category(file: str) -> str:
         return "migration"
     if path.suffix in TEMPLATES:
         return "template"
-    if parts & {"routes", "route", "controllers", "api"} or path.stem in {
+    if parts & {
+        "routes",
+        "route",
+        "controllers",
+        "api",
+        "endpoints",
+        "views",
+    } or path.stem in {
         "app",
         "server",
         "main",
@@ -79,7 +87,7 @@ def category(file: str) -> str:
 
 
 def priority(file: str) -> int:
-    return {
+    value = {
         "entrypoint": 0,
         "authentication": 0,
         "business": 1,
@@ -89,6 +97,18 @@ def priority(file: str) -> int:
         "third_party_or_generated": 9,
         "migration": 8,
     }[category(file)]
+    name = file.lower()
+    if any(
+        term in name
+        for term in ("package-lock", "yarn.lock", "pnpm-lock", "poetry.lock")
+    ):
+        return 10
+    if any(
+        term in name
+        for term in ("auth", "permission", "policy", "session", "route", "controller")
+    ):
+        return max(0, value - 1)
+    return value
 
 
 def inspection_tasks(role: str, semantic: bool = False) -> list[dict]:

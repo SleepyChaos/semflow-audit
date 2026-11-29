@@ -231,6 +231,11 @@ def test_migrations_do_not_outrank_runtime_views():
     )
 
 
+def test_runtime_security_files_outrank_lockfiles():
+    assert priority("api/routes.py") < priority("package-lock.json")
+    assert priority("auth/session.py") < priority("node_modules/pkg/index.js")
+
+
 @pytest.mark.parametrize(
     "pipeline_context",
     [
