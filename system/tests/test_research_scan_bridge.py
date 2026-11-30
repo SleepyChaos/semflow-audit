@@ -5,13 +5,18 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 from app.adapters.codeql.scanner import CodeQLScanner
+from app.contracts.scouting import ScoutRequest
 from app.core.audit_config import audit_settings
 from app.main import app
 from app.models import User
+from app.persistence.audit_models import AuditRun
 from app.persistence.stage_models import Candidate, Evidence, StageRun
 from app.research_bridge.models import ResearchAuditBinding, ResearchBinding
 from app.research_bridge.requests import research_root
 from app.runtime.scans import run_scan
+from app.runtime.stages import run_stage
+from app.services.scout_continuation import continuation_inputs
+from app.services.stage_lifecycle import create_stage_run
 from app.services.uploads import create_run
 from fastapi.testclient import TestClient
 from semflow_research.public.runs import inspect
@@ -180,6 +185,97 @@ def test_dual_reuse_reprojects_pending_candidates_and_evidence(
         assert binding.receipt_execution_id != binding.execution_id
         assert stage.result["research_receipt"]["execution_id"] == str(
             binding.receipt_execution_id
+        )
+
+
+@pytest.mark.parametrize("damaged", [False, True])
+def test_source_reuse_selects_compatible_scout_continuation(
+    bridge_case, scanner, monkeypatch, damaged
+):
+    monkeypatch.setattr(CodeQLScanner, "version", lambda self: "scripted-codeql")
+    monkeypatch.setattr(
+        "app.research_bridge.scan_requests.ScoutRequest",
+        lambda: ScoutRequest(max_units=1, steps_per_unit=1),
+    )
+    db, owner, _, source = bridge_case
+    archive = source.parent / "two-windows.zip"
+    with ZipFile(archive, "w") as stream:
+        stream.write(source / "app.py", "app.py")
+        stream.writestr("second.py", "answer = 42\n")
+
+    def new_audit():
+        with Session(db) as session:
+            return create_run(
+                session,
+                owner,
+                archive,
+                "two windows",
+                "python",
+                suite="test.qls",
+                dual_engine=True,
+            )
+
+    original = new_audit()
+    first = run_scan(str(original.id), model=CurrentScoutModel())
+    first_scout_id = UUID(first.coverage["dual_engine"]["scout_stage_id"])
+    with Session(db) as session:
+        previous = session.get(StageRun, first_scout_id)
+        first_receipt = previous.result["research_receipt"]
+        assert previous.result["coverage"]["inspected_windows"] == 1
+        inputs, initial = continuation_inputs(
+            previous, session.get(AuditRun, original.id), session
+        )
+        continuation = create_stage_run(
+            session,
+            original.id,
+            owner,
+            "scout",
+            inputs,
+            initial_result=initial,
+            prompt_version=previous.prompt_version,
+            policy=previous.model_config_snapshot,
+        )
+
+    class RemainingWindowModel(CurrentScoutModel):
+        def generate(self, purpose, payload, schema):
+            assert payload["unit"]["file"] == "second.py"
+            return (
+                super()
+                .generate(purpose, payload, schema)
+                .model_copy(update={"findings": []})
+            )
+
+    completed = run_stage(
+        str(continuation.id), kernel_model_factory=RemainingWindowModel
+    )
+    assert completed.status == "completed", completed.error
+    assert completed.result["coverage"]["inspected_windows"] == 2
+    expected_receipt = completed.result["research_receipt"]
+    if damaged:
+        result = inspect(UUID(expected_receipt["execution_id"]), root=research_root())
+        ref = result.result.analysis_trace
+        (
+            research_root() / "artifacts" / str(ref.owner_execution_id) / ref.path
+        ).write_bytes(b"invalid")
+        expected_receipt = first_receipt
+    uploaded = new_audit()
+    cached = run_scan(str(uploaded.id))
+    assert scanner == ["database", "analyze"]
+    coverage = cached.coverage["dual_engine"]["scout"]["coverage"]
+    assert coverage["inspected_windows"] == (1 if damaged else 2)
+    with Session(db) as session:
+        stage = session.get(
+            StageRun, UUID(cached.coverage["dual_engine"]["scout_stage_id"])
+        )
+        assert stage.result["research_receipt"] == expected_receipt
+        assert stage.model_calls == []
+        candidates = session.exec(
+            select(Candidate).where(Candidate.stage_id == stage.id)
+        ).all()
+        assert len(candidates) == 1 and candidates[0].status == "pending"
+        assert (
+            session.get(Evidence, UUID(candidates[0].evidence_ids[0])).stage_id
+            == stage.id
         )
 
 

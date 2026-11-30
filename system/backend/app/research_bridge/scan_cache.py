@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 from semflow_contracts.common import ArtifactRef
 from semflow_contracts.errors import ResearchError
-from semflow_contracts.runs import validate_spec
+from semflow_contracts.runs import ScoutSpec, validate_spec
 from semflow_research.public.runs import inspect
 from sqlmodel import Session, col, select
 
@@ -31,6 +31,7 @@ CODEQL_SETTINGS = (
     "CODEQL_THREADS",
 )
 SCOUT_SETTINGS = ("AI_BASE_URL", "SEMANTIC_TOOL_LIMIT")
+CACHE_MISS = (AuditError, ResearchError, OSError, KeyError, ValueError)
 
 
 def _content_identity(value):
@@ -78,16 +79,98 @@ def _scout_origin(session, origin, result, root):
         or binding.manifest != branch.result_manifest.model_dump(mode="json")
     ):
         raise ValueError("Scout receipt does not match the original platform stage")
-    child = inspect(branch.execution_id, root=root)
+    return scout, binding, _read_scout(binding, root)
+
+
+def _read_scout(binding, root):
+    child = inspect(binding.execution_id, root=root, missing_ok=True)
     if (
         child is None
-        or child.manifest != branch.result_manifest
+        or child.manifest.model_dump(mode="json") != binding.manifest
+        or child.result is None
         or child.operation != "scout"
         or child.execution_status != "completed"
         or child.failure is not None
     ):
         raise ValueError("Scout receipt changed")
-    return binding, child
+    return child
+
+
+def _scout_identity(spec):
+    value = _identity(spec)
+    value.pop("lineage")
+    value["inputs"].pop("continuation")
+    # Both dispatchers call the same Scout implementation. Only the wrapper
+    # name differs; method version, kernel bytes and frozen policy still match.
+    implementation = value["implementation"]
+    if implementation["method_id"] == "semflow.discovery/scout":
+        implementation["method_id"] = "semflow.scout"
+    return value
+
+
+def _scout_options(session, audit, origin, result, root):
+    base_stage, base_binding, base = _scout_origin(session, origin, result, root)
+    base_spec = validate_spec(base_binding.request)
+    identity = _scout_identity(base_spec)
+    known = {base.execution_id}
+    options = [(base_stage, base_binding, base)]
+    stages = session.exec(
+        select(StageRun, ResearchBinding)
+        .join(ResearchBinding, ResearchBinding.stage_id == StageRun.id)
+        .join(AuditRun, AuditRun.id == StageRun.audit_id)
+        .join(ResearchAuditBinding, ResearchAuditBinding.audit_id == AuditRun.id)
+        .where(
+            AuditRun.owner_id == audit.owner_id,
+            AuditRun.snapshot_hash == audit.snapshot_hash,
+            AuditRun.status == "completed",
+            ResearchAuditBinding.manifest["owner_execution_id"].as_string()
+            == str(origin.execution_id),
+            StageRun.kind == "scout",
+            StageRun.status == "completed",
+            StageRun.id != base_stage.id,
+        )
+        .order_by(col(StageRun.created_at))
+    ).all()
+    for stage, binding in stages:
+        if not binding.manifest or not stage.inputs.get("continuation_from_id"):
+            continue
+        try:
+            spec = validate_spec(binding.request)
+            if (
+                not isinstance(spec, ScoutSpec)
+                or spec.inputs.continuation is None
+                or spec.inputs.continuation.owner_execution_id not in known
+                or spec.source != base_spec.source
+                or _scout_identity(spec) != identity
+                or any(
+                    binding.resources[key] != base_binding.resources[key]
+                    for key in SCOUT_SETTINGS
+                )
+            ):
+                continue
+            child = _read_scout(binding, root)
+        except CACHE_MISS as exc:
+            logger.info(
+                "Scout continuation %s unavailable (%s)", stage.id, type(exc).__name__
+            )
+            continue
+        known.add(child.execution_id)
+        options.append((stage, binding, child))
+
+    # The stored stage view only orders receipts. The projection reads the
+    # actual coverage and entity bundles from the verified result artifacts.
+    return [
+        (binding, child)
+        for stage, binding, child in sorted(
+            options,
+            key=lambda entry: (
+                entry[2].result.coverage.status == "full",
+                entry[0].result.get("coverage", {}).get("inspected_windows") or 0,
+                entry[0].created_at,
+            ),
+            reverse=True,
+        )
+    ]
 
 
 def reuse_scan(session: Session, binding, audit, spec):
@@ -143,20 +226,29 @@ def reuse_scan(session: Session, binding, audit, spec):
                 or result.result.baseline.source_digest != spec.source.tree_sha256
             ):
                 continue
-            scout = (
-                _scout_origin(session, origin, result, root)
+            options = (
+                _scout_options(session, audit, origin, result, root)
                 if spec.operation == "discover"
-                else None
+                else [None]
             )
-            _reproject(session, binding, audit, origin, result, scout)
-        except (AuditError, ResearchError, OSError, KeyError, ValueError) as exc:
+        except CACHE_MISS as exc:
             logger.info(
                 "Discovery cache entry %s unavailable (%s)",
                 origin.execution_id,
                 type(exc).__name__,
             )
             continue
-        return audit
+        for scout in options:
+            try:
+                _reproject(session, binding, audit, origin, result, scout)
+            except CACHE_MISS as exc:
+                logger.info(
+                    "Discovery projection %s unavailable (%s)",
+                    scout[0].execution_id if scout else origin.execution_id,
+                    type(exc).__name__,
+                )
+                continue
+            return audit
     return None
 
 
