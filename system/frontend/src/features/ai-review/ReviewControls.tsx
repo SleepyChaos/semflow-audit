@@ -17,7 +17,7 @@ export function ReviewControls({
           <h3>统一复核</h3>
           <p>
             汇合 CodeQL 与 AI
-            初审结果，自动区分真实、误报和证据不足，并生成每项的项目描述、利用用例与关联源码。
+            初审结果，核对关联源码，给出复核判定、证据和仍需核实的条件。
           </p>
           {reason && <p className="action-hint">{reason}</p>}
         </div>

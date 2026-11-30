@@ -155,7 +155,7 @@ export function TaskStageHeader({
             ? "报告生成未完成，原有复审结论和证据保留。可在下方重试，或先导出 JSON / SARIF。"
             : ai?.status === "stale"
               ? "上游结果已变化，请重新生成报告；旧报告不作为当前审计结论。"
-              : "汇总复审分类、判断依据、利用用例与证据；无需先生成修复补丁。",
+              : "汇总复审分类、判断依据与证据；可先生成报告再修复。",
     }
   }
   const repairSummary = (): Summary => {

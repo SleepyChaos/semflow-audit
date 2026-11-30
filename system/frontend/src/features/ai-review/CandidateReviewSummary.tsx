@@ -61,13 +61,13 @@ export function CandidateReviewSummary({
           </details>
         ) : null}
       </section>
-      <section className="review-detail-section" aria-label="项目利用用例">
-        <h4>
-          {example?.status === "blocked"
-            ? "利用场景与阻断依据"
-            : "基于本项目的利用用例"}
-        </h4>
-        {example ? (
+      {example ? (
+        <section className="review-detail-section" aria-label="项目利用用例">
+          <h4>
+            {example?.status === "blocked"
+              ? "利用场景与阻断依据"
+              : "基于本项目的利用用例"}
+          </h4>
           <>
             <p className="page-note">
               源码推导示例 · 未执行验证
@@ -112,14 +112,8 @@ export function CandidateReviewSummary({
               {example.expected_result}
             </p>
           </>
-        ) : (
-          <p className="page-note">
-            {review
-              ? "这条历史复核尚未生成项目利用用例。重新启动统一复核后，新结果会包含源码支持的用例或缺失前提。"
-              : "完成统一复核后展示项目利用用例；当前尚未生成。"}
-          </p>
-        )}
-      </section>
+        </section>
+      ) : null}
     </div>
   )
 }
