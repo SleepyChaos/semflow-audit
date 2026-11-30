@@ -96,6 +96,11 @@ export function RepairPanel({
   const targets = (selected ?? defaultTargets).filter((id) =>
     confirmed.some((row) => row.id === id),
   )
+  const pureAiTargets =
+    targets.length > 0 &&
+    confirmed
+      .filter((row) => targets.includes(row.id))
+      .every((row) => row.origin === "ai" && !row.static_finding_id)
   const current = confirmed.find((row) => row.id === focused) ?? confirmed[0]
   const records = [...(repairs.data ?? [])].sort((a, b) => {
     const time = (id: string) =>
@@ -122,7 +127,7 @@ export function RepairPanel({
         candidate_ids: targets,
         allowed_paths: [],
         validation_profile: "syntax",
-        rescan: true,
+        // Peer: stage_lifecycle owns the omitted-rescan default and freezes it.
       }),
     onSuccess: () => cache.invalidateQueries(),
     onError: (error: Error) => toast.error(error.message),
@@ -175,7 +180,10 @@ export function RepairPanel({
           <p role="alert">中文修复解读生成失败：{translate.error.message}</p>
         )}
         <p className="page-note">
-          生成补丁时自动做语法检查和 CodeQL 复扫。项目验收测试可在下方单独运行。
+          {pureAiTargets
+            ? "所选目标均由 AI 发现且未关联 CodeQL 告警，自动运行语法检查。"
+            : "生成补丁时自动做语法检查，静态来源或已关联 CodeQL 告警的目标会触发复扫。"}
+          项目验收测试可在下方单独运行。
         </p>
         {hasAiConfirmed && (
           <p className="page-note">

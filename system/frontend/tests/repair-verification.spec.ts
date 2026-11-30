@@ -189,7 +189,11 @@ test("选择项目测试集时生成补丁仍可独立提交并保留自动静�
     .click()
   const request = (await sent).postDataJSON()
   expect(request.verification_suite_id).toBeUndefined()
-  expect(request).toMatchObject({ validation_profile: "syntax", rescan: true })
+  expect(request.rescan).toBeUndefined()
+  expect(request).toMatchObject({ validation_profile: "syntax" })
+  await expect(
+    page.getByText(/所选目标均由 AI 发现且未关联 CodeQL 告警/),
+  ).toBeVisible()
 })
 
 test("新对比开始后保留草稿，结束后只能接受最新验证记录", async ({ page }) => {

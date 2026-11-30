@@ -94,7 +94,6 @@ test("唯一确认候选自动选中，允许取消并发送隔离验证选项",
     candidate_ids: ["candidate-1"],
     allowed_paths: [],
     validation_profile: "syntax",
-    rescan: true,
   })
 })
 test("重新生成验收测试时使用平台当前镜像", async ({ page }) => {
