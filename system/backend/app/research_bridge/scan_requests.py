@@ -7,11 +7,34 @@ from uuid import UUID
 from semflow_contracts.common import canonical_bytes
 from semflow_contracts.rule_values import RuleRef
 from semflow_contracts.runs import validate_spec
+from semflow_research.public import discovery
 from semflow_research.public.artifacts import commit
 from semflow_research.public.sources import tree_digest
 
 from app.contracts.scouting import ScoutRequest
+from app.persistence.stage_models import StageRun
+from app.research_bridge.models import ResearchBinding
 from app.research_bridge.requests import freeze_stage, research_root
+
+
+def attach_scout(session, binding, audit):
+    stage = StageRun(
+        audit_id=audit.id,
+        kind="scout",
+        status="running",
+        phase="scout_windows",
+        prompt_version="7",
+        inputs=ScoutRequest().model_dump(mode="json"),
+        model_config_snapshot=binding.policy,
+    )
+    session.add(stage)
+    binding.scout_stage_id = stage.id
+    session.add(
+        ResearchBinding(
+            execution_id=discovery.child_execution_id(binding.execution_id, "scout"),
+            stage_id=stage.id,
+        )
+    )
 
 
 def freeze_scan(binding, audit):

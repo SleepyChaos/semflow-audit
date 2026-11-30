@@ -9,15 +9,15 @@ from semflow_research.public.runs import inspect
 from semflow_research.public.runtime import ExecutionCancelled, ToolSettings, prepare
 from sqlmodel import Session, select
 
-from app.contracts.scouting import ScoutRequest
 from app.core.audit_config import audit_settings
 from app.core.db import engine
 from app.persistence.audit_models import AuditRun
 from app.persistence.stage_models import StageRun
-from app.research_bridge.models import ResearchAuditBinding, ResearchBinding
+from app.research_bridge.models import ResearchAuditBinding
 from app.research_bridge.requests import research_root
+from app.research_bridge.scan_cache import reuse_scan
 from app.research_bridge.scan_projection import project_scan
-from app.research_bridge.scan_requests import freeze_scan
+from app.research_bridge.scan_requests import attach_scout, freeze_scan
 
 
 def binding_for_audit(audit_id):
@@ -36,12 +36,12 @@ def execute_scan(audit_id, *, model=None, replay_only=False):
             .where(ResearchAuditBinding.audit_id == UUID(str(audit_id)))
             .with_for_update()
         ).one()
-        audit = session.get(AuditRun, binding.audit_id)
+        audit = _lock_audit(session, binding.audit_id)
         if binding.manifest is not None:
             return audit
         if replay_only:
             result = (
-                inspect(binding.execution_id, root=research_root())
+                inspect(binding.execution_id, root=research_root(), missing_ok=True)
                 if binding.request
                 else None
             )
@@ -51,30 +51,18 @@ def execute_scan(audit_id, *, model=None, replay_only=False):
                 "cancelled",
                 "interrupted",
             }:
-                return project_scan(session, binding, audit, result)
+                return _publish_scan(session, binding, audit, result)
             return None
+        if audit.status == "cancelled":
+            return audit
         if not binding.request:
             spec, resources = freeze_scan(binding, audit)
+            if reuse_scan(session, binding, audit, spec) is not None:
+                session.commit()
+                session.refresh(audit)
+                return audit
             if spec.operation == "discover":
-                stage = StageRun(
-                    audit_id=audit.id,
-                    kind="scout",
-                    status="running",
-                    phase="scout_windows",
-                    prompt_version="7",
-                    inputs=ScoutRequest().model_dump(mode="json"),
-                    model_config_snapshot=binding.policy,
-                )
-                session.add(stage)
-                binding.scout_stage_id = stage.id
-                session.add(
-                    ResearchBinding(
-                        execution_id=discovery.child_execution_id(
-                            spec.execution_id, "scout"
-                        ),
-                        stage_id=stage.id,
-                    )
-                )
+                attach_scout(session, binding, audit)
             session.add(binding)
             session.commit()
         else:
@@ -112,6 +100,19 @@ def execute_scan(audit_id, *, model=None, replay_only=False):
             .where(ResearchAuditBinding.audit_id == UUID(str(audit_id)))
             .with_for_update()
         ).one()
-        return project_scan(
-            session, binding, session.get(AuditRun, binding.audit_id), result
+        return _publish_scan(
+            session, binding, _lock_audit(session, binding.audit_id), result
         )
+
+
+def _lock_audit(session, audit_id):
+    return session.exec(
+        select(AuditRun).where(AuditRun.id == audit_id).with_for_update()
+    ).one()
+
+
+def _publish_scan(session, binding, audit, result):
+    project_scan(session, binding, audit, result)
+    session.commit()
+    session.refresh(audit)
+    return audit

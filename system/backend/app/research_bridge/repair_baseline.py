@@ -22,7 +22,7 @@ def freeze(binding, audit, session, snapshot, source_root):
     ).first()
     baseline = None
     if scan_binding is not None and scan_binding.request:
-        receipt = inspect(scan_binding.execution_id, root=research_root())
+        receipt = inspect(scan_binding.receipt_execution_id, root=research_root())
         baseline = receipt.result.baseline if receipt and receipt.result else None
         if baseline is not None:
             original = SourceSnapshot.model_validate(scan_binding.request["source"])

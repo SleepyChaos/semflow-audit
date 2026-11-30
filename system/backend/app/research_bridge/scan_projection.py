@@ -13,11 +13,15 @@ from app.research_bridge.protocol import verify_receipt
 from app.research_bridge.requests import research_root
 
 
-def project_scan(session, binding, audit, result):
+def project_scan(
+    session, binding, audit, result, *, target=None, reused_from=None, scout_from=None
+):
     # WIRE-RECV:research.result — peer: discovery.execute / discovery_merge.
     # AGENT: CodeQL failure is never successful empty findings. Scout remains a
     # separately mapped branch; preserve the original research receipt unchanged.
-    result = verify_receipt(binding, audit, result)
+    result = verify_receipt(
+        reused_from if reused_from is not None else binding, audit, result
+    )
     if binding.manifest is not None:
         if binding.manifest != result.manifest.model_dump(mode="json"):
             raise ValueError("Scan projection cannot replace an immutable manifest")
@@ -27,7 +31,9 @@ def project_scan(session, binding, audit, result):
         export(
             static,
             root=research_root(),
-            target=ArtifactStore().directory(str(audit.id)),
+            target=target
+            if target is not None
+            else ArtifactStore().directory(str(audit.id)),
         )
         audit.findings = findings(
             static,
@@ -42,18 +48,29 @@ def project_scan(session, binding, audit, result):
             .where(ResearchBinding.stage_id == binding.scout_stage_id)
             .with_for_update()
         ).one()
-        child = inspect(scout_binding.execution_id, root=research_root())
-        scout_binding.request = specification(
-            scout_binding.execution_id, root=research_root()
-        ).model_dump(mode="json")
+        if scout_from is None:
+            child_id = scout_binding.execution_id
+            child = inspect(child_id, root=research_root())
+            scout_binding.request = specification(
+                child_id, root=research_root()
+            ).model_dump(mode="json")
+            child_origin = None
+        else:
+            child_origin, child = scout_from
+            scout_binding.request = child_origin.request
         scout_binding.resources, scout_binding.legacy_source_digest = (
             binding.resources,
             binding.legacy_source_digest,
         )
         if child is not None:
-            # project commits its own idempotent stage transaction. The scan
-            # projection can be repeated after a crash without another model call.
-            project(session, scout_binding, child, root=research_root())
+            project(
+                session,
+                scout_binding,
+                child,
+                root=research_root(),
+                commit=False,
+                reused_from=child_origin,
+            )
         scout = session.get(StageRun, binding.scout_stage_id)
         static_branch = (
             next((b for b in result.result.branches if b.branch == "scan"), None)
@@ -101,6 +118,4 @@ def project_scan(session, binding, audit, result):
     binding.manifest = result.manifest.model_dump(mode="json")
     session.add(audit)
     session.add(binding)
-    session.commit()
-    session.refresh(audit)
     return audit

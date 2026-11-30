@@ -163,15 +163,22 @@ def test_current_review_method_keeps_uncertain_verdict_and_materials_api(
 
 
 def test_dual_discovery_and_platform_review_preserve_both_inputs_and_scout_provenance(
-    bridge_case, scanner
+    bridge_case, scanner, monkeypatch
 ):
+    from app.adapters.codeql.scanner import CodeQLScanner
+
     from tests.research_bridge_cases import CurrentScoutModel
 
+    monkeypatch.setattr(CodeQLScanner, "version", lambda self: "scripted-codeql")
     db, owner, _, _ = bridge_case
-    audit = upload(bridge_case, dual=True)
-    scanned = run_scan(str(audit.id), model=CurrentScoutModel())
+    origin = upload(bridge_case, dual=True)
+    scanned = run_scan(str(origin.id), model=CurrentScoutModel())
     assert scanned.status == "completed", scanned.error
     assert scanned.coverage["dual_engine"]["scout"]["status"] == "completed"
+    audit = upload(bridge_case, dual=True)
+    replay = run_scan(str(audit.id))
+    assert replay.coverage["research_receipt"] == scanned.coverage["research_receipt"]
+    assert scanner == ["database", "analyze"]
     with Session(db) as session:
         original = session.exec(
             select(Candidate).where(Candidate.audit_id == audit.id)

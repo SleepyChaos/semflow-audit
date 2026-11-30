@@ -1,12 +1,27 @@
 """Platform-owned execution binding; absence means historical legacy executor."""
 
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from sqlalchemy import JSON, Column
 from sqlmodel import Field, SQLModel
 
 
-class ResearchBinding(SQLModel, table=True):
+class ReceiptBinding(SQLModel):
+    if TYPE_CHECKING:
+        execution_id: UUID
+        manifest: dict | None
+
+    @property
+    def receipt_execution_id(self) -> UUID:
+        # A cache projection has its own platform binding, but the receipt
+        # still belongs to the original immutable research execution.
+        if self.manifest is not None:
+            return UUID(self.manifest["owner_execution_id"])
+        return self.execution_id
+
+
+class ResearchBinding(ReceiptBinding, table=True):
     __tablename__ = "research_binding"
     execution_id: UUID = Field(default_factory=uuid4, primary_key=True)
     stage_id: UUID = Field(
@@ -34,7 +49,7 @@ class ResearchBinding(SQLModel, table=True):
     )
 
 
-class ResearchAuditBinding(SQLModel, table=True):
+class ResearchAuditBinding(ReceiptBinding, table=True):
     """New scan binding; historical unbound audits retain their old executor."""
 
     __tablename__ = "research_audit_binding"

@@ -39,7 +39,7 @@ def freeze_targets(session, binding, stage, audit, snapshot):
         select(ResearchAuditBinding).where(ResearchAuditBinding.audit_id == audit.id)
     ).first()
     receipt = (
-        inspect(scan_binding.execution_id, root=research_root())
+        inspect(scan_binding.receipt_execution_id, root=research_root())
         if scan_binding and scan_binding.request
         else None
     )

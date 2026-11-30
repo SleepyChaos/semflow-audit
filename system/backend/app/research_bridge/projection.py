@@ -13,7 +13,7 @@ from app.persistence.stage_models import Candidate, Evidence, StageRun
 from app.research_bridge.protocol import verify_receipt
 
 
-def project(session, binding, result, *, root):
+def project(session, binding, result, *, root, commit=True, reused_from=None):
     # WIRE-RECV:research.result — peers: discovery_outputs.export and execution.execute.
     # AGENT: completed describes execution, not confirmation. Convert only the
     # platform view; preserve the original manifest, producer and source hashes.
@@ -21,8 +21,9 @@ def project(session, binding, result, *, root):
     stage = session.exec(
         select(StageRun).where(StageRun.id == binding.stage_id).with_for_update()
     ).one()
-    result = verify_receipt(binding, session.get(AuditRun, stage.audit_id), result)
-    if result.execution_id != binding.execution_id or result.module != "discovery":
+    receipt = reused_from if reused_from is not None else binding
+    result = verify_receipt(receipt, session.get(AuditRun, stage.audit_id), result)
+    if result.module != "discovery":
         raise AuditError("科研收据与平台绑定不一致", code="identity_error")
     if binding.manifest is not None:
         if binding.manifest != result.manifest.model_dump(mode="json"):
@@ -173,14 +174,15 @@ def project(session, binding, result, *, root):
             "legacy_source_digest": binding.legacy_source_digest,
         },
     }
-    stage.usage, stage.model_calls = usage, calls
+    stage.usage, stage.model_calls = (usage, calls) if reused_from is None else ({}, [])
     stage.model = binding.request.get("model", {}).get("model")
     stage.updated_at = get_datetime_utc()
     binding.entity_map, binding.manifest = ids, result.manifest.model_dump(mode="json")
     session.add(stage)
     session.add(binding)
-    session.commit()
-    session.refresh(stage)
+    if commit:
+        session.commit()
+        session.refresh(stage)
     return stage
 
 

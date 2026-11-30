@@ -64,10 +64,11 @@ def freeze_stage(binding, stage, audit, *, session=None):
             )
         ).one()
         snapshot = SourceSnapshot.model_validate(parent.request["source"])
-        continuation = capture_continuation(parent.execution_id, root=root)
+        receipt_id = parent.receipt_execution_id
+        continuation = capture_continuation(receipt_id, root=root)
         binding.entity_map = {
             **parent.entity_map,
-            "execution/" + str(parent.execution_id): str(parent.stage_id),
+            "execution/" + str(receipt_id): str(parent.stage_id),
         }
     policy = stage.model_config_snapshot
     if not policy or "prompt_snapshot" not in policy:

@@ -1,14 +1,23 @@
 """Web scan dispatch and downloadable SARIF use the independent discovery kernel."""
 
+from uuid import UUID, uuid4
+from zipfile import ZIP_DEFLATED, ZipFile
+
+import pytest
+from app.adapters.codeql.scanner import CodeQLScanner
 from app.core.audit_config import audit_settings
 from app.main import app
-from app.persistence.stage_models import StageRun
+from app.models import User
+from app.persistence.stage_models import Candidate, Evidence, StageRun
 from app.research_bridge.models import ResearchAuditBinding, ResearchBinding
 from app.research_bridge.requests import research_root
 from app.runtime.scans import run_scan
+from app.services.uploads import create_run
 from fastapi.testclient import TestClient
 from semflow_research.public.runs import inspect
 from sqlmodel import Session, select
+
+from tests.research_bridge_cases import CurrentScoutModel, upload
 
 
 def test_new_scan_uses_public_kernel_and_keeps_old_sarif_api(bridge_case, scanner):
@@ -89,4 +98,127 @@ def test_bad_sarif_remains_failed_and_is_not_a_successful_empty_scan(
         assert receipt.result is None
 
 
-from tests.research_bridge_cases import upload
+def test_repacked_source_reuses_static_receipt_across_audits(
+    bridge_case, scanner, monkeypatch
+):
+    monkeypatch.setattr(CodeQLScanner, "version", lambda self: "scripted-codeql")
+    db, owner, _, source = bridge_case
+    files = {
+        "app.py": (source / "app.py").read_text(),
+        "docs/readme.txt": "Example source",
+        "docs-note.txt": "An adjacent filename",
+    }
+
+    def imported(name, compression, items):
+        archive = source.parent / name
+        with ZipFile(archive, "w", compression=compression) as stream:
+            for path, contents in items:
+                stream.writestr(path, contents)
+        with Session(db) as session:
+            return create_run(session, owner, archive, name, "python", suite="test.qls")
+
+    original = imported("original.zip", 0, files.items())
+    first = run_scan(str(original.id))
+    assert first.status == "completed", first.error
+    second = imported("renamed.zip", ZIP_DEFLATED, reversed(list(files.items())))
+    assert second.id != original.id and second.status == "queued"
+    assert second.snapshot_hash == original.snapshot_hash
+    result = run_scan(str(second.id))
+    assert result.status == "completed", result.error
+    assert result.findings == first.findings
+    assert result.coverage["research_receipt"] == first.coverage["research_receipt"]
+    run_scan(str(second.id))
+    assert scanner == ["database", "analyze"]
+    with TestClient(app) as client:
+        for audit in (original, second):
+            assert client.get(f"/api/v1/audits/{audit.id}/sarif").status_code == 200
+
+
+def test_dual_reuse_reprojects_pending_candidates_and_evidence(
+    bridge_case, scanner, monkeypatch
+):
+    monkeypatch.setattr(CodeQLScanner, "version", lambda self: "scripted-codeql")
+    db, _, _, _ = bridge_case
+    original = upload(bridge_case, dual=True)
+    first = run_scan(str(original.id), model=CurrentScoutModel())
+    assert first.status == "completed", first.error
+    first_scout = first.coverage["dual_engine"]["scout"]
+    assert first_scout["status"] == "completed", first_scout
+    with Session(db) as session:
+        previous = session.exec(
+            select(Candidate).where(Candidate.audit_id == original.id)
+        ).one()
+        old_id = previous.id
+        previous.status = "confirmed"
+        session.add(previous)
+        session.commit()
+
+    second = upload(bridge_case, dual=True)
+    result = run_scan(str(second.id))
+    assert result.status == "completed", result.error
+    assert result.coverage["research_receipt"] == first.coverage["research_receipt"]
+    assert scanner == ["database", "analyze"]
+    scout = result.coverage["dual_engine"]["scout"]
+    assert scout["coverage"] == first_scout["coverage"]
+    assert scout["stage_id"] != first_scout["stage_id"]
+    with Session(db) as session:
+        row = session.exec(
+            select(Candidate).where(Candidate.audit_id == second.id)
+        ).one()
+        assert row.id != old_id and row.status == "pending"
+        assert row.evidence_ids
+        for identifier in row.evidence_ids:
+            evidence = session.get(Evidence, UUID(identifier))
+            assert evidence.audit_id == second.id
+            assert evidence.snapshot_hash == second.snapshot_hash
+        stage = session.get(StageRun, UUID(scout["stage_id"]))
+        assert not stage.model_calls
+        assert stage.result["units"][0]["hypotheses"][0]["candidate_id"] == str(row.id)
+        binding = session.exec(
+            select(ResearchBinding).where(ResearchBinding.stage_id == stage.id)
+        ).one()
+        assert binding.receipt_execution_id != binding.execution_id
+        assert stage.result["research_receipt"]["execution_id"] == str(
+            binding.receipt_execution_id
+        )
+
+
+@pytest.mark.parametrize("mismatch", ["source", "owner", "pack", "tool", "corrupt"])
+def test_incompatible_or_corrupt_result_falls_back_to_scanning(
+    bridge_case, scanner, monkeypatch, mismatch
+):
+    monkeypatch.setattr(CodeQLScanner, "version", lambda self: "scripted-codeql")
+    db, owner, prior_id, source = bridge_case
+    original = upload(bridge_case)
+    first = run_scan(str(original.id))
+    assert first.status == "completed", first.error
+    if mismatch == "source":
+        (source / "app.py").write_text("# changed snapshot\n")
+    elif mismatch == "owner":
+        owner = uuid4()
+        with Session(db) as session:
+            session.add(
+                User(
+                    id=owner, email=f"{owner}@example.test", hashed_password="test-only"
+                )
+            )
+            session.commit()
+    elif mismatch == "pack":
+        suite = audit_settings.CODEQL_PACK_PATH / "codeql/python-queries/test/test.qls"
+        suite.write_text(suite.read_text() + "# changed bytes\n")
+    elif mismatch == "tool":
+        monkeypatch.setattr(CodeQLScanner, "version", lambda self: "different-codeql")
+    else:
+        receipt = inspect(
+            UUID(first.coverage["research_receipt"]["execution_id"]),
+            root=research_root(),
+        )
+        ref = receipt.result.baseline.database
+        (
+            research_root() / "artifacts" / str(ref.owner_execution_id) / ref.path
+        ).write_bytes(b"invalid")
+    next_audit = upload((db, owner, prior_id, source))
+    result = run_scan(str(next_audit.id))
+    assert result.status == "completed", result.error
+    assert scanner == ["database", "analyze", "database", "analyze"]
+    assert result.coverage["research_receipt"] != first.coverage["research_receipt"]
