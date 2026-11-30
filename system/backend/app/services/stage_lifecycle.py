@@ -145,7 +145,7 @@ def create_stage_run(
                 or continuation_binding is not None
             )
         )
-        or (kind == "review" and version in set(map(str, range(4, 13))))
+        or (kind == "review" and version in set(map(str, range(4, 14))))
         or (
             kind == "repair"
             and version in {"3", "4"}

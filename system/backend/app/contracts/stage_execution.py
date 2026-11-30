@@ -10,7 +10,7 @@ from app.domain.audit import AuditError
 
 def default_version(kind: str) -> str:
     versions = {
-        "review": "12",
+        "review": "13",
         "repair": "4",
         "rule": "8",
         "scout": "7",

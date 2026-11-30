@@ -142,7 +142,7 @@ def build_report(session: Session, audit: AuditRun) -> dict:
             }
             for stage in stages
             if stage.kind == "review"
-            and stage.prompt_version in {"4", "5", "6", "7", "8", "9", "10", "11", "12"}
+            and stage.prompt_version in set(map(str, range(4, 14)))
         ],
         "candidates": [reviewed_candidate(row) for row in candidates],
         "decisions": dump(decisions),

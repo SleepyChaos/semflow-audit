@@ -329,6 +329,7 @@ def stage_materials(identifier: UUID, session: SessionDep, workspace: LocalWorks
         "10",
         "11",
         "12",
+        "13",
     }:
         name = "review-pool.json"
     if not name:
