@@ -13,6 +13,32 @@ from sqlmodel import Session, select
 from tests.research_rule_cases import setup_rule
 
 
+def test_python_credential_target_freezes_separate_anchor_prompt():
+    from types import SimpleNamespace
+
+    from app.research_bridge.rule_requests import _rule_prompt
+
+    prompt = {"content": "base instruction", "version": "8"}
+    credential = SimpleNamespace(weakness="CWE-798")
+    identifier, version, content = _rule_prompt(
+        prompt, language="python", candidates=[credential]
+    )
+    assert (identifier, version) == ("rule/python-credential-anchors", "1")
+    assert content.startswith("base instruction")
+    assert "pairedIdentifier" in content
+    assert "same lexical scope" in content
+    assert _rule_prompt(prompt, language="javascript", candidates=[credential]) == (
+        "rule",
+        "8",
+        "base instruction",
+    )
+    assert _rule_prompt(prompt, language="python", candidates=[]) == (
+        "rule",
+        "8",
+        "base instruction",
+    )
+
+
 def test_static_draft_cache_reuses_only_compatible_corpus(
     bridge_case, scanner, monkeypatch
 ):

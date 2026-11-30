@@ -1,6 +1,7 @@
 """Freeze authorized platform inputs for the original method-8 rule kernel."""
 
 import hashlib
+from pathlib import Path
 from types import SimpleNamespace
 
 from semflow_contracts.common import digest
@@ -21,6 +22,24 @@ from app.research_bridge.rule_integrity import capture_baseline, capture_confirm
 from app.research_bridge.suite_requests import source_for
 
 
+def _rule_prompt(prompt, *, language, candidates):
+    content = prompt["content"]
+    if language == "python" and any(row.weakness == "CWE-798" for row in candidates):
+        # The caller owns this additional output-location contract. Its own
+        # template identity invalidates only rule receipts using this profile.
+        profile = (
+            Path(__file__).resolve().parents[1]
+            / "prompts"
+            / "rule.python-credential-anchors.v1.txt"
+        )
+        return (
+            "rule/python-credential-anchors",
+            "1",
+            content + "\n" + profile.read_text(),
+        )
+    return "rule", prompt["version"], content
+
+
 def freeze_rule(binding, stage, audit, session):
     source_root, snapshot = source_for(binding, audit, session)
     # The original method 8 always performs project replay. The normal Web DTO
@@ -28,10 +47,10 @@ def freeze_rule(binding, stage, audit, session):
     snapshot, baseline_payload, static_refs = freeze_baseline(
         binding, audit, session, snapshot, source_root
     )
-    targets = None
+    targets, candidates = None, []
     if stage.inputs.get("candidate_id"):
         target_inputs = {"candidate_ids": [stage.inputs["candidate_id"]]}
-        targets, _ = freeze_targets(
+        targets, candidates = freeze_targets(
             binding,
             SimpleNamespace(inputs=target_inputs),
             audit,
@@ -50,8 +69,11 @@ def freeze_rule(binding, stage, audit, session):
         or hashlib.sha256(prompt["content"].encode()).hexdigest() != prompt["sha256"]
     ):
         raise AuditError("规则 Prompt 身份变化", code="integrity_error")
+    template_id, template_version, content = _rule_prompt(
+        prompt, language=audit.language, candidates=candidates
+    )
     prompt_ref = commit(
-        prompt["content"].encode(),
+        content.encode(),
         root=research_root(),
         execution_id=binding.execution_id,
         kind="prompt",
@@ -111,8 +133,8 @@ def freeze_rule(binding, stage, audit, session):
             "prompts": [
                 {
                     "role": "rule",
-                    "template_id": "rule",
-                    "version": prompt["version"],
+                    "template_id": template_id,
+                    "version": template_version,
                     "content": prompt_ref.model_dump(mode="json"),
                     "sha256": prompt_ref.sha256,
                 }
@@ -154,9 +176,9 @@ def freeze_rule(binding, stage, audit, session):
                     "top_k": exp.get("top_k", 6),
                     "version": "1",
                 },
-            # Peer: RuleMethodPolicy / runtime.rule_operations.validate_controls.
-            # AGENT: v2 selects whole records within the frozen model view budget.
-            "generation": {"version": "2", **flags},
+                # Peer: RuleMethodPolicy / runtime.rule_operations.validate_controls.
+                # AGENT: v2 selects whole records within the frozen model view budget.
+                "generation": {"version": "2", **flags},
                 "development": {
                     "compile": True,
                     "project_replay": True,
