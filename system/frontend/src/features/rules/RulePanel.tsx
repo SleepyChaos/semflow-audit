@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { AuditRun } from "@/api/audits"
 import {
   type Capabilities,
@@ -10,7 +10,6 @@ import {
 } from "@/api/stages"
 import { currentReviewCandidates } from "@/features/ai-review/review-status"
 import { StageHistory } from "@/features/stages/StageHistory"
-import { RuleActions } from "./RuleActions"
 import { RuleCard } from "./RuleCard"
 import { RuleGenerationForm } from "./RuleGenerationForm"
 
@@ -25,6 +24,8 @@ export function RulePanel({
 }) {
   const [focused, setFocused] = useState("")
   const [versionId, setVersionId] = useState("")
+  const [requestedStage, setRequestedStage] = useState("")
+  const resultHeading = useRef<HTMLHeadingElement>(null)
   const busy = stages.some((row) => ["queued", "running"].includes(row.status))
   const candidates = useQuery({
     queryKey: ["candidates", run.id],
@@ -59,7 +60,10 @@ export function RulePanel({
   const related = standaloneRule
     ? [standaloneRule]
     : taskRules.filter((row) => sourceId(row.stage_id) === current?.id)
-  const rule = related.find((row) => row.id === versionId) ?? related[0]
+  const rule =
+    related.find((row) => row.stage_id === requestedStage) ??
+    related.find((row) => row.id === versionId) ??
+    related[0]
   const latestStage = stages
     .filter(
       (stage) =>
@@ -86,10 +90,12 @@ export function RulePanel({
       typeof failure === "object" &&
       "code" in failure &&
       failure.code === "materials_missing")
-  const awaiting = stages.some(
-    (row) =>
-      row.id === rule?.stage_id && row.status === "awaiting_confirmation",
-  )
+  const ruleStage = rule?.stage_id
+  useEffect(() => {
+    if (requestedStage && ruleStage === requestedStage) {
+      resultHeading.current?.focus()
+    }
+  }, [requestedStage, ruleStage])
   return (
     <section className="stage-section downstream-workspace">
       <section
@@ -98,30 +104,23 @@ export function RulePanel({
       >
         <div>
           <h3>RAG 规则生成</h3>
-          <p>
-            选择左侧真实漏洞，自动读取关联源码、检索参考材料并提炼检测规则。
-          </p>
+          <p>选择已确认的漏洞，点击下一步获取查询、RAG 引用和自动检查结果。</p>
         </div>
         <div className="stage-row">
           <RuleGenerationForm
             key={current?.id ?? "none"}
-            run={run}
+            auditId={run.id}
             candidate={current}
             capabilities={capabilities}
             busy={busy}
+            onStarted={setRequestedStage}
+            onView={
+              rule && latestStage?.status !== "failed"
+                ? () => resultHeading.current?.focus()
+                : undefined
+            }
           />
-          {rule && (
-            <RuleActions
-              key={rule.id}
-              rule={rule}
-              awaiting={awaiting}
-              busy={busy}
-            />
-          )}
         </div>
-        <p className="page-note">
-          使用自动生成策略；独立验收集与开发正反例分别验证，结果在右侧展示。
-        </p>
         {latestStage?.status === "failed" && (
           <div className="page-note" role="alert">
             <p>{failureMessage}</p>
@@ -165,6 +164,7 @@ export function RulePanel({
                     onClick={() => {
                       setFocused(row.id)
                       setVersionId("")
+                      setRequestedStage("")
                     }}
                   >
                     <span>{row.review?.detail?.title ?? row.title}</span>
@@ -188,6 +188,7 @@ export function RulePanel({
                   onClick={() => {
                     setFocused(`rule:${row.id}`)
                     setVersionId("")
+                    setRequestedStage("")
                   }}
                 >
                   <span>{row.title}</span>
@@ -207,7 +208,7 @@ export function RulePanel({
             key={current?.id ?? standaloneRule?.id ?? "empty"}
           >
             <header className="result-detail-heading">
-              <h3>
+              <h3 ref={resultHeading} tabIndex={-1}>
                 {current?.review?.detail?.title ??
                   current?.title ??
                   standaloneRule?.title ??
@@ -226,7 +227,10 @@ export function RulePanel({
                     className="native-select"
                     aria-label="查看规则版本"
                     value={rule?.id ?? ""}
-                    onChange={(e) => setVersionId(e.target.value)}
+                    onChange={(e) => {
+                      setRequestedStage("")
+                      setVersionId(e.target.value)
+                    }}
                   >
                     {related.map((row, i) => (
                       <option key={row.id} value={row.id}>
@@ -239,18 +243,13 @@ export function RulePanel({
               )}
             </header>
             {rule ? (
-              <RuleCard
-                key={rule.id}
-                rule={rule}
-                awaiting={awaiting}
-                embedded
-              />
+              <RuleCard key={rule.id} rule={rule} embedded />
             ) : (
               <div className="downstream-empty">
                 <h4>该漏洞尚未生成检测规则</h4>
                 <p>
                   {current?.review?.reason ??
-                    "在左侧选择目标后，点击上方生成检测规则。"}
+                    "在左侧选择目标后，点击上方的下一步。"}
                 </p>
                 <p>
                   生成后在这里查看查询代码、RAG 引用、正反例和项目验收结果。

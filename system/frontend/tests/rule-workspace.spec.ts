@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test"
-import { mockAuditApi } from "./fixtures/audit-api"
+import { candidate, mockAuditApi } from "./fixtures/audit-api"
 
 const rule = {
   id: "rule-1",
@@ -37,7 +37,9 @@ test("生成条件与缺少材料均直接说明", async ({ page }) => {
     ],
   })
   await page.goto("/audits/task-1?stage=rules")
-  await expect(page.getByRole("heading", { name: "RAG 规则生成" })).toBeVisible()
+  await expect(
+    page.getByRole("heading", { name: "RAG 规则生成" }),
+  ).toBeVisible()
   await expect(page.getByRole("alert")).toContainText(
     "reference 没有匹配版本材料，需先补知识/范例",
   )
@@ -60,6 +62,46 @@ test("未通过验收不能发布；发布规则可用于新审计", async ({ pa
   await page.reload()
   await page.getByRole("link", { name: "用于新审计" }).click()
   await expect(page).toHaveURL(/audits\/new\?ruleId=rule-1/)
+})
+test("规则审计页点击下一步后展示草稿，不要求人工验收", async ({ page }) => {
+  const stages: unknown[] = []
+  const rules: unknown[] = []
+  await mockAuditApi(page, {
+    "/rules/": rules,
+    "/audits/task-1/stages": stages,
+    "/audits/task-1/candidates": [{ ...candidate, status: "confirmed" }],
+  })
+  await page.route("**/api/v1/audits/task-1/rule", async (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({
+      draft_only: true,
+      candidate_id: candidate.id,
+    })
+    const stage = {
+      id: rule.stage_id,
+      kind: "rule",
+      status: "completed",
+      phase: "rule_validation_ready",
+      created_at: "2026-10-11T08:00:00Z",
+      inputs: { candidate_id: candidate.id, draft_only: true },
+      result: {},
+    }
+    stages.push(stage)
+    rules.push(rule)
+    await route.fulfill({ status: 201, json: stage })
+  })
+  await page.goto("/audits/task-1?stage=rules")
+  await page.getByRole("button", { name: "下一步" }).click()
+  const workflow = page.getByRole("list", { name: "规则生成流程" })
+  await expect(workflow.getByRole("listitem")).toHaveCount(2)
+  await expect(workflow.getByRole("listitem").nth(1)).toContainText(
+    "查询和检查结果已保存",
+  )
+  await expect(page.getByText(rule.query, { exact: true })).toBeVisible()
+  await expect(page.getByRole("button", { name: "下载当前查询" })).toBeVisible()
+  await expect(page.getByLabel("样本确认理由")).toHaveCount(0)
+  await expect(page.getByLabel("对应目标根因的结果")).toHaveCount(0)
+  await expect(page.getByLabel("独立规则测试集")).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "发布此版本" })).toHaveCount(0)
 })
 test("草稿只有执行等待确认时才显示样本批准", async ({ page }) => {
   await mockAuditApi(page, {
@@ -85,6 +127,39 @@ test("草稿只有执行等待确认时才显示样本批准", async ({ page }) 
   await expect(
     page.getByRole("button", { name: "批准样本并运行真实验收" }),
   ).toBeVisible()
+})
+test("规则库可以从只读草稿另建发布版本", async ({ page }) => {
+  const inputs = {
+    candidate_id: candidate.id,
+    requirement: "保留原目标和检测要求",
+    draft_only: true,
+  }
+  await mockAuditApi(page, {
+    "/rules/": [rule],
+    "/rules/holdouts": [
+      {
+        id: "python-fixtures-v1",
+        language: rule.language,
+        purpose: rule.purpose,
+        operation: "python_fixture",
+      },
+    ],
+    "/audits/task-1/stages": [
+      { id: rule.stage_id, kind: "rule", status: "completed", inputs },
+    ],
+  })
+  await page.goto("/rules")
+  await page.getByText("准备发布版本", { exact: true }).click()
+  await page.getByLabel("独立规则测试集").selectOption("python-fixtures-v1")
+  const submission = page.waitForRequest((request) =>
+    request.url().endsWith("/audits/task-1/rule"),
+  )
+  await page.getByRole("button", { name: "生成发布版本" }).click()
+  expect((await submission).postDataJSON()).toEqual({
+    ...inputs,
+    holdout_id: "python-fixtures-v1",
+    draft_only: false,
+  })
 })
 test("样本批准和项目根因确认保留各自接口参数", async ({ page }) => {
   const replay = {
@@ -129,7 +204,9 @@ test("样本批准和项目根因确认保留各自接口参数", async ({ page 
   const confirmation = page.waitForRequest((r) =>
     r.url().endsWith("/rule-1/confirm-project-match"),
   )
-  await replayReview.getByRole("button", { name: "确认新规则补上此漏洞" }).click()
+  await replayReview
+    .getByRole("button", { name: "确认新规则补上此漏洞" })
+    .click()
   expect((await confirmation).postDataJSON()).toEqual({
     finding_id: "finding-1",
     reason: "请求参数到未转义HTML响应的路径相同",

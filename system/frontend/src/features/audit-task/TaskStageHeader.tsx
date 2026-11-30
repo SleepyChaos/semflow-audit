@@ -211,12 +211,10 @@ export function TaskStageHeader({
           ? labelPhase(current.phase)
           : current?.status === "failed"
             ? "本次规则执行失败"
-            : current?.status === "awaiting_confirmation"
-              ? "规则草稿等待验收"
-              : rows.length
-                ? "规则结果已保存"
-                : "尚未生成审计规则",
-      detail: `本任务 ${rows.length} 个规则版本 · ${published} 个已发布。验收通过后可发布并复用于新审计。`,
+            : rows.length
+              ? "规则产物已保存"
+              : "尚未生成审计规则",
+      detail: `本任务 ${rows.length} 个规则版本 · ${published} 个已发布。`,
     }
   }
   const summary =
@@ -262,26 +260,28 @@ export function TaskStageHeader({
         <strong>{summary.title}</strong>
         <p>{summary.detail}</p>
       </div>
-      <div className="task-summary-action">
-        <Button
-          size="lg"
-          disabled={Boolean(blocked)}
-          aria-describedby={blocked ? "stage-next-blocked" : undefined}
-          onClick={() =>
-            next
-              ? navigate({
-                  to: "/audits/$auditId",
-                  params: { auditId: run.id },
-                  search: { stage: next.id },
-                })
-              : navigate({ to: "/rules" })
-          }
-        >
-          {labels[stage]}
-          <ArrowRight data-icon="inline-end" />
-        </Button>
-        {blocked ? <p id="stage-next-blocked">{blocked}</p> : null}
-      </div>
+      {stage !== "rules" && (
+        <div className="task-summary-action">
+          <Button
+            size="lg"
+            disabled={Boolean(blocked)}
+            aria-describedby={blocked ? "stage-next-blocked" : undefined}
+            onClick={() =>
+              next
+                ? navigate({
+                    to: "/audits/$auditId",
+                    params: { auditId: run.id },
+                    search: { stage: next.id },
+                  })
+                : navigate({ to: "/rules" })
+            }
+          >
+            {labels[stage]}
+            <ArrowRight data-icon="inline-end" />
+          </Button>
+          {blocked ? <p id="stage-next-blocked">{blocked}</p> : null}
+        </div>
+      )}
       {workflow && (
         <WorkflowSteps
           steps={workflow}

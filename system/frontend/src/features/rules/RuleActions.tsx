@@ -11,6 +11,21 @@ import {
 import { Button } from "@/components/ui/button"
 import { ProjectReplayReview } from "./ProjectReplayReview"
 
+export function RuleDownload({ ruleId }: { ruleId: string }) {
+  return (
+    <Button
+      variant="outline"
+      onClick={() =>
+        downloadQuery(ruleId).catch((error: Error) =>
+          toast.error(error.message),
+        )
+      }
+    >
+      下载当前查询
+    </Button>
+  )
+}
+
 export function RuleActions({
   rule,
   awaiting,
@@ -34,16 +49,7 @@ export function RuleActions({
   })
   return (
     <>
-      <Button
-        variant="outline"
-        onClick={() =>
-          downloadQuery(rule.id).catch((error: Error) =>
-            toast.error(error.message),
-          )
-        }
-      >
-        下载当前查询
-      </Button>
+      <RuleDownload ruleId={rule.id} />
       {rule.status === "validated" && (
         <Button
           disabled={busy || action.isPending}

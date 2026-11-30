@@ -17,7 +17,13 @@ function status(value: unknown) {
     return status(value.status)
   return "未运行"
 }
-export function RuleValidationSummary({ rule }: { rule: RuleVersion }) {
+export function RuleValidationSummary({
+  rule,
+  showApproval = true,
+}: {
+  rule: RuleVersion
+  showApproval?: boolean
+}) {
   return (
     <section className="rule-validation-grid" aria-label="规则验收摘要">
       {[
@@ -25,7 +31,9 @@ export function RuleValidationSummary({ rule }: { rule: RuleVersion }) {
         ["开发正反例", status(rule.validation.development)],
         ["独立测试", status(rule.validation.independent_holdout)],
         ["项目回扫", status(rule.validation.project_replay)],
-        ["样本人工批准", rule.fixtures_approved ? "已批准" : "待批准"],
+        ...(showApproval
+          ? [["样本人工批准", rule.fixtures_approved ? "已批准" : "待批准"]]
+          : []),
         [
           "发布",
           rule.status === "published"

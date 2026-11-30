@@ -1,17 +1,19 @@
 import { Link } from "@tanstack/react-router"
-import type { RuleVersion } from "@/api/stages"
+import type { RuleVersion, StageRun } from "@/api/stages"
 import { Badge } from "@/components/ui/badge"
-import { ProjectReplayReview } from "./ProjectReplayReview"
-import { RuleActions } from "./RuleActions"
+import { RuleActions, RuleDownload } from "./RuleActions"
+import { RulePublicationForm } from "./RuleGenerationForm"
 import { RuleValidationSummary } from "./RuleValidationSummary"
 export function RuleCard({
   rule,
-  awaiting,
+  awaiting = false,
   embedded = false,
+  publicationStage,
 }: {
   rule: RuleVersion
-  awaiting: boolean
+  awaiting?: boolean
   embedded?: boolean
+  publicationStage?: StageRun
 }) {
   return (
     <article className="candidate-card rule-card" id={`rule-${rule.id}`}>
@@ -39,7 +41,8 @@ export function RuleCard({
         )[rule.purpose] ?? rule.purpose}{" "}
         · 版本 {rule.id.slice(0, 8)}
       </p>
-      <RuleValidationSummary rule={rule} />
+      <RuleValidationSummary rule={rule} showApproval={!embedded} />
+      {(embedded || publicationStage) && <RuleDownload ruleId={rule.id} />}
       {!embedded && (
         <div className="stage-row">
           <Link
@@ -61,7 +64,7 @@ export function RuleCard({
           )}
         </div>
       )}
-      <details>
+      <details open={embedded || undefined}>
         <summary>查询与模型模块</summary>
         <pre className="source-code">{rule.query}</pre>
         {Object.entries(rule.modules).map(([name, content]) => (
@@ -98,16 +101,13 @@ export function RuleCard({
           {JSON.stringify(rule.validation, null, 2)}
         </pre>
       </details>
-      {!embedded && (
-        <details>
-          <summary>项目复测与根因确认</summary>
-          <ProjectReplayReview rule={rule} />
-        </details>
-      )}
-      {!embedded && (
+      {!embedded && !publicationStage && (
         <div className="stage-row">
           <RuleActions rule={rule} awaiting={awaiting} />
         </div>
+      )}
+      {publicationStage && (
+        <RulePublicationForm rule={rule} sourceStage={publicationStage} />
       )}
       <p>样本通过不代表真实项目准确率；新扫描需显式选择发布版本。</p>
     </article>

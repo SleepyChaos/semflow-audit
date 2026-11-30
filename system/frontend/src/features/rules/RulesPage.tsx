@@ -30,11 +30,9 @@ export function RulesPage({ ruleId }: { ruleId?: string }) {
       refetchInterval: 15000,
     })),
   })
-  const awaitingStages = new Set(
+  const sourceStages = new Map(
     stages.flatMap((query) =>
-      (query.data ?? [])
-        .filter((stage) => stage.status === "awaiting_confirmation")
-        .map((stage) => stage.id),
+      (query.data ?? []).map((stage) => [stage.id, stage] as const),
     ),
   )
   useEffect(() => {
@@ -120,7 +118,13 @@ export function RulesPage({ ruleId }: { ruleId?: string }) {
             awaiting={
               r.status === "draft" &&
               !r.fixtures_approved &&
-              awaitingStages.has(r.stage_id)
+              sourceStages.get(r.stage_id)?.status === "awaiting_confirmation"
+            }
+            publicationStage={
+              r.status === "draft" &&
+              sourceStages.get(r.stage_id)?.inputs?.draft_only === true
+                ? sourceStages.get(r.stage_id)
+                : undefined
             }
           />
         ))
