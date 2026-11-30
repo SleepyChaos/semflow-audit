@@ -69,6 +69,25 @@ def corrected_scores(scores: dict, freeze: dict) -> dict:
             card[f"f{beta}"] = (1 + beta**2) * tp / denominator if denominator else 0
         aggregate[arm] = card
     output["aggregate_corrected"] = aggregate
+    output["fn_diagnostics"] = {
+        row["id"]: [
+            {
+                "paper_label": finding_id,
+                "file": None,
+                "cwe": None,
+                "location": None,
+                "nearest_candidate": None,
+                "inspected_window": None,
+                "uncovered": None,
+                "matcher_undercount": None,
+                "diagnosis": "gold_bytes_unavailable",
+            }
+            for finding_id in row["arms"]["raw_union"]["ground_truth_ids_by_outcome"][
+                "FN"
+            ]
+        ]
+        for row in output["projects"]
+    }
     output["correction"] = (
         "DvFlask ID 003 is a 3.1 trap. Historical counts were 15 vulnerabilities/4 traps, corrected to 14/5. No gold label was edited."
     )
@@ -112,6 +131,17 @@ def report(scores: dict, corrected: dict, freeze: dict) -> str:
     for project, (inspected, planned, deferred) in PROJECT_WINDOWS.items():
         lines.append(
             f"| {project} | {inspected} | {deferred} | {max(0, planned - inspected - deferred)} | {planned} |"
+        )
+    lines += [
+        "",
+        "## FN 诊断状态",
+        "",
+        "逐 FN 诊断已写入校正 JSON。当前压缩包只提供 Damn Vulnerable Flask 的完整 ground-truth 字节，其他四个项目的 file、CWE、位置、最近候选和窗口命中状态暂保留 null，原因标为 gold_bytes_unavailable，不能据此推断窗口漏检或 matcher 漏计。",
+        "",
+    ]
+    for project, rows in corrected["fn_diagnostics"].items():
+        lines.append(
+            f"- {project}：{len(rows)} 个 FN，字段已保留，当前不可判定项 {sum(row['diagnosis'] == 'gold_bytes_unavailable' for row in rows)}。"
         )
     lines += [
         "",

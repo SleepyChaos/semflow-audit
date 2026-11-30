@@ -30,4 +30,14 @@
 | realvuln-vfapi | 8 | 13 | 0 | 21 |
 | realvuln-damn-vulnerable-flask-application | 10 | 1 | 0 | 11 |
 
+## FN 诊断状态
+
+逐 FN 诊断已写入校正 JSON。当前压缩包只提供 Damn Vulnerable Flask 的完整 ground-truth 字节，其他四个项目的 file、CWE、位置、最近候选和窗口命中状态暂保留 null，原因标为 gold_bytes_unavailable，不能据此推断窗口漏检或 matcher 漏计。
+
+- realvuln-intentionally-vulnerable-python-application：2 个 FN，字段已保留，当前不可判定项 2。
+- realvuln-insecure-web：3 个 FN，字段已保留，当前不可判定项 3。
+- realvuln-dsvw：12 个 FN，字段已保留，当前不可判定项 12。
+- realvuln-vfapi：1 个 FN，字段已保留，当前不可判定项 1。
+- realvuln-damn-vulnerable-flask-application：10 个 FN，字段已保留，当前不可判定项 10。
+
 VFAPI 的 13 个延期窗口和 Damn Vulnerable Flask 的 1 个延期窗口已进入续跑范围，但本收据未把它们伪装成已检查。补跑需要可用的模型/数据库运行环境。未知候选继续保留为 unknown，专项证据任务见 evidence-queue.json。
