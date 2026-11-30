@@ -5,11 +5,54 @@ from uuid import UUID
 import pytest
 from app.main import app
 from app.persistence.knowledge_models import RuleVersion
+from app.persistence.stage_models import StageRun
 from app.runtime.stages import run_stage
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from tests.research_rule_cases import setup_rule
+
+
+def test_static_draft_cache_reuses_only_compatible_corpus(
+    bridge_case, scanner, monkeypatch
+):
+    from app.persistence.knowledge_models import KnowledgeChunk
+
+    from tests.research_repair_cases import create_confirmed_repair
+
+    identifier, phases, _ = setup_rule(bridge_case, monkeypatch, draft_only=True)
+    origin = run_stage(identifier)
+    assert origin.status == "completed", origin.error
+    first_phases = phases.copy()
+    db = bridge_case[0]
+    for change in (False, True):
+        next_repair = create_confirmed_repair(bridge_case)
+        with Session(db) as session:
+            repair = session.get(StageRun, next_repair)
+            audit_id = repair.audit_id
+            inputs = {
+                **origin.inputs,
+                "candidate_id": repair.inputs["candidate_ids"][0],
+            }
+            if change:
+                chunk = session.exec(select(KnowledgeChunk)).first()
+                chunk.title += " revised"
+                session.add(chunk)
+                session.commit()
+        with TestClient(app) as client:
+            response = client.post(f"/api/v1/audits/{audit_id}/rule", json=inputs)
+            assert response.status_code == 201, response.text
+            result = run_stage(response.json()["id"])
+            assert result.status == "completed", result.error
+            rule_id = result.result["rule_id"]
+            rule = client.get(f"/api/v1/rules/{rule_id}").json()
+            assert rule_id != origin.result["rule_id"]
+            assert rule["status"] == "draft" and not rule["fixtures_approved"]
+            assert client.post(f"/api/v1/rules/{rule_id}/publish").status_code == 409
+            assert (
+                result.result["research_receipt"] == origin.result["research_receipt"]
+            ) != change
+            assert phases == first_phases * (2 if change else 1)
 
 
 def test_rule_retrieval_failure_remains_failed_without_legacy_fallback(

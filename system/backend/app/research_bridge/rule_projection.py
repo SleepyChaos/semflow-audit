@@ -15,7 +15,7 @@ from app.research_bridge.protocol import verify_receipt
 from app.research_bridge.rule_integrity import verify_confirmation
 
 
-def project_rule(session, binding, envelope, *, root):
+def project_rule(session, binding, envelope, *, root, reused_from=None):
     # WIRE-RECV:research.result — peer: rule_outputs.export / public.rule_results.
     # AGENT: scientific query_hash covers query bytes. The legacy DTO hash below
     # covers query+modules; retain both and never infer publication from completion.
@@ -23,7 +23,9 @@ def project_rule(session, binding, envelope, *, root):
         select(StageRun).where(StageRun.id == binding.stage_id).with_for_update()
     ).one()
     audit = session.get(AuditRun, stage.audit_id)
-    envelope = verify_receipt(binding, audit, envelope)
+    envelope = verify_receipt(
+        reused_from if reused_from is not None else binding, audit, envelope
+    )
     marker = {
         key: value
         for key, value in stage.result.items()
@@ -118,7 +120,7 @@ def project_rule(session, binding, envelope, *, root):
         if published_rule
         else "rule_failed"
     )
-    stage.usage = envelope.usage.model_dump(mode="json")
+    stage.usage = envelope.usage.model_dump(mode="json") if reused_from is None else {}
     stage.result = {
         **marker,
         "research_receipt": {
