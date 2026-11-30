@@ -67,10 +67,6 @@
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
-.repair-flow-arrow {
-  flex-shrink: 0;
-  color: var(--muted-foreground);
-}
 .result-detail-scroll {
   padding: 24px;
   overflow-wrap: anywhere;

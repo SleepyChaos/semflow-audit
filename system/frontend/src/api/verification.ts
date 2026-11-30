@@ -33,6 +33,20 @@ export function matchesVerificationTargets(
     targets.every((id) => suite.candidate_ids.includes(id))
   )
 }
+export function preferredVerificationSuite(
+  suites: readonly VerificationSuite[],
+  targets: readonly string[],
+  selectedId: string,
+) {
+  const matching = suites.filter((suite) =>
+    matchesVerificationTargets(suite, targets),
+  )
+  return (
+    matching.find((suite) => suite.id === selectedId) ??
+    matching.find((suite) => suite.origin === "imported") ??
+    matching[0]
+  )
+}
 export interface RepairComparison {
   status: string
   receipt_hash?: string

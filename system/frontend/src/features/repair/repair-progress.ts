@@ -34,6 +34,7 @@ export function repairProgressState(
   const rescan = record?.validation.rescan as
     | { status?: string; patched_snapshot_hash?: string }
     | undefined
+  const syntax = record?.validation.syntax as { status?: string } | undefined
   const hasPatch = Boolean(
     record?.changes.length &&
       application?.status !== "failed" &&
@@ -62,6 +63,15 @@ export function repairProgressState(
   const comparison = record?.comparison
   const suiteReady =
     suite?.status === "completed" || Boolean(comparison?.identity?.suite_id)
+  const testing = testingStep(
+    record,
+    verification,
+    suite,
+    candidateId,
+    syntax?.status ?? tests?.status,
+    rescan?.status,
+    suiteReady,
+  )
   const steps: WorkflowStep[] = [
     {
       title: "生成修复补丁",
@@ -72,7 +82,7 @@ export function repairProgressState(
           : application?.status === "failed"
             ? "补丁未能应用到源码"
             : hasPatch
-              ? "补丁已生成，尚需验证修复效果"
+              ? "补丁已生成"
               : "勾选漏洞后生成补丁",
       status: running(repair?.status)
         ? "active"
@@ -82,73 +92,48 @@ export function repairProgressState(
             ? "done"
             : "waiting",
     },
+    testing,
     {
-      title: "生成验收测试",
-      detail: running(suite?.status)
-        ? "正在生成验收测试"
-        : suite?.status === "failed"
-          ? "测试生成失败，可重试"
-          : suiteReady
-            ? "关联目标的测试集已准备"
-            : "生成覆盖修复目标的测试集",
-      status: running(suite?.status)
-        ? "active"
-        : suite?.status === "failed"
-          ? "attention"
-          : suiteReady
-            ? "done"
-            : hasPatch
-              ? "active"
-              : "waiting",
-    },
-    verificationStep(
-      record,
-      verification,
-      candidateId,
-      tests?.status,
-      rescan?.status,
-      hasPatch && suiteReady,
-    ),
-    {
-      title: "交付补丁",
+      title: "补丁草稿",
       detail:
         record?.status === "accepted"
           ? "补丁已接受，可下载"
           : record?.acceptance_ready
             ? "验证已通过，等待接受补丁"
-            : "验证通过后审阅并接受补丁",
-      status:
-        record?.status === "accepted"
-          ? "done"
-          : record?.acceptance_ready
-            ? "active"
-            : "waiting",
+            : hasPatch
+              ? "可查看和下载 Diff"
+              : "生成后可查看和下载 Diff",
+      status: hasPatch || record?.status === "accepted" ? "done" : "waiting",
     },
   ]
-  // A later step cannot be current while an earlier step is still blocked.
-  const currentIndex = steps.findIndex((step) => step.status !== "done")
-  for (let i = currentIndex + 1; currentIndex >= 0 && i < steps.length; i++) {
-    if (steps[i].status === "active") steps[i].status = "waiting"
+  return {
+    steps,
+    current: steps.find((step) => step.status !== "done") ?? steps[2],
   }
-  return { steps, hasPatch, record, current: steps[currentIndex] ?? steps[3] }
 }
 
-function verificationStep(
+function testingStep(
   record: RepairRecord | undefined,
   stage: StageRun | undefined,
+  suite: StageRun | undefined,
   candidateId: string | undefined,
   syntax: string | undefined,
   rescan: string | undefined,
-  ready: boolean,
+  suiteReady: boolean,
 ): WorkflowStep {
   const step: WorkflowStep = {
-    title: "修复前后对比",
-    detail: "等待运行修复前后对比",
-    status: ready ? "active" : "waiting",
+    title: "修复测试",
+    detail: suiteReady
+      ? "可运行项目测试或直接查看补丁"
+      : "自动检查与项目前后对比",
+    status: "waiting",
+    attentionLabel: "待复核",
   }
   const comparison = record?.comparison
   if (running(stage?.status) || running(comparison?.status))
     return { ...step, detail: "正在对比修复前后的测试结果", status: "active" }
+  if (running(suite?.status))
+    return { ...step, detail: "正在准备项目测试集", status: "active" }
   if (stage?.status === "failed")
     return { ...step, detail: "验证执行失败，可重新运行", status: "attention" }
   if (stage?.status === "cancelled" || comparison?.status === "cancelled")
@@ -197,5 +182,13 @@ function verificationStep(
     }
   if (comparison?.status === "passed")
     return { ...step, detail: "所列安全与功能测试通过", status: "done" }
+  if (suite?.status === "failed")
+    return {
+      ...step,
+      detail: "项目测试集准备失败，可重新选择",
+      status: "attention",
+    }
+  if (syntax === "passed")
+    return { ...step, detail: "语法通过，项目测试可单独运行", status: "done" }
   return step
 }

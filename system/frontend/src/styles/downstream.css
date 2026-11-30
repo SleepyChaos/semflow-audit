@@ -235,27 +235,41 @@
   font-size: 16px;
   font-weight: 600;
 }
-.repair-result .validation-summary dl {
+.repair-tests .validation-summary dl {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
-.repair-result .validation-summary {
+.repair-tests .validation-summary {
   display: block;
   margin: 0;
   border-left-width: 1px;
 }
-.repair-result .validation-check:first-child {
+.repair-tests .validation-check:first-child {
   margin-top: 0;
 }
-.repair-result .validation-summary dl {
+.repair-tests .validation-summary dl {
   margin-top: 14px;
 }
-.repair-result .validation-check {
+.repair-tests .validation-check {
   padding: 14px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: #fafaf7;
+}
+.repair-tests .repair-comparison {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.repair-tests .repair-comparison > details {
+  width: 100%;
+  min-width: 0;
 }
 .validation-check[data-status="done"] {
   border-left: 3px solid #5f9b79;
@@ -350,7 +364,7 @@
     margin: 5px 0 0 14px;
   }
   .rule-validation-grid,
-  .repair-result .validation-summary dl {
+  .repair-tests .validation-summary dl {
     grid-template-columns: minmax(0, 1fr);
   }
   .diff-file-tabs {

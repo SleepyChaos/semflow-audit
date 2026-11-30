@@ -113,7 +113,7 @@ export function RepairProgressBadges({
   const { current, steps } = progress
   return (
     <span className="repair-progress-labels">
-      {steps.slice(0, 3).map((step) => (
+      {steps.map((step) => (
         <span
           key={step.title}
           className="repair-progress-badge"
@@ -127,7 +127,7 @@ export function RepairProgressBadges({
               : ""}
           {step.title} ·{" "}
           {step.status === "attention"
-            ? "受阻"
+            ? (step.attentionLabel ?? "受阻")
             : step.status === "done"
               ? "已完成"
               : step.status === "active"

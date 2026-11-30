@@ -13,13 +13,9 @@ export function RepairTestEvidence({
     queryKey: ["verification-suites", auditId],
     queryFn: () => getVerificationSuites(auditId),
   })
-  const suite =
-    suites.data?.find(
-      (row) => row.id === record.comparison?.identity?.suite_id,
-    ) ??
-    suites.data?.find((row) =>
-      record.candidate_ids.every((id) => row.candidate_ids.includes(id)),
-    )
+  const suite = suites.data?.find(
+    (row) => row.id === record.comparison?.identity?.suite_id,
+  )
   if (!suite) return null
   return (
     <details className="repair-test-evidence">

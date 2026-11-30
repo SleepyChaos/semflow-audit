@@ -26,7 +26,9 @@ export function RulePanel({
   const [versionId, setVersionId] = useState("")
   const [requestedStage, setRequestedStage] = useState("")
   const resultHeading = useRef<HTMLHeadingElement>(null)
-  const busy = stages.some((row) => ["queued", "running"].includes(row.status))
+  const busy = stages.some(
+    (row) => row.kind === "rule" && ["queued", "running"].includes(row.status),
+  )
   const candidates = useQuery({
     queryKey: ["candidates", run.id],
     queryFn: () => getCandidates(run.id),

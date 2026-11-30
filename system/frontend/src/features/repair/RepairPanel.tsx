@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { ArrowRight } from "lucide-react"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
 import type { AuditRun } from "@/api/audits"
@@ -13,16 +12,16 @@ import {
 } from "@/api/stages"
 import {
   getVerificationSuites,
-  matchesVerificationTargets,
+  preferredVerificationSuite,
 } from "@/api/verification"
 import { Button } from "@/components/ui/button"
 import { currentReviewCandidates } from "@/features/ai-review/review-status"
 import { StageHistory } from "@/features/stages/StageHistory"
 import { RepairActions } from "./RepairActions"
 import { RepairCard } from "./RepairCard"
+import { RepairTestsPanel } from "./RepairTestsPanel"
 import { RepairProgressBadges, RepairTargets } from "./RepairTargets"
 import { repairProgressState } from "./repair-progress"
-import { VerificationSuitePanel } from "./VerificationSuitePanel"
 
 export function RepairPanel({
   run,
@@ -39,9 +38,13 @@ export function RepairPanel({
   const [preferredSuiteId, setPreferredSuiteId] = useState("")
   const [engine, setEngine] = useState<"native" | "openhands">("native")
   const cache = useQueryClient()
-  const busy = stages.some((stage) =>
+  const active = stages.filter((stage) =>
     ["queued", "running"].includes(stage.status),
   )
+  const repairBusy = active.some((stage) => stage.kind === "repair")
+  const suiteBusy = active.some((stage) => stage.kind === "verification_suite")
+  const comparisonBusy = active.some((stage) => stage.kind === "verification")
+  const busy = repairBusy || suiteBusy || comparisonBusy
   const candidates = useQuery({
     queryKey: ["candidates", run.id],
     queryFn: () => getCandidates(run.id),
@@ -93,12 +96,6 @@ export function RepairPanel({
   const targets = (selected ?? defaultTargets).filter((id) =>
     confirmed.some((row) => row.id === id),
   )
-  const prepareSuites = suites.data?.filter((row) =>
-    matchesVerificationTargets(row, targets),
-  )
-  const suite =
-    prepareSuites?.find((row) => row.id === preferredSuiteId) ??
-    prepareSuites?.[0]
   const current = confirmed.find((row) => row.id === focused) ?? confirmed[0]
   const records = [...(repairs.data ?? [])].sort((a, b) => {
     const time = (id: string) =>
@@ -109,6 +106,12 @@ export function RepairPanel({
     row.candidate_ids.includes(current?.id ?? ""),
   )
   const record = related.find((row) => row.id === recordId) ?? related[0]
+  const testTargets = record?.candidate_ids ?? targets
+  const suite = preferredVerificationSuite(
+    suites.data ?? [],
+    testTargets,
+    preferredSuiteId,
+  )
   const start = useMutation({
     mutationFn: () =>
       startStage(run.id, "repair", {
@@ -120,7 +123,6 @@ export function RepairPanel({
         allowed_paths: [],
         validation_profile: "syntax",
         rescan: true,
-        ...(suite ? { verification_suite_id: suite.id } : {}),
       }),
     onSuccess: () => cache.invalidateQueries(),
     onError: (error: Error) => toast.error(error.message),
@@ -144,7 +146,7 @@ export function RepairPanel({
             <select
               aria-label="修复引擎"
               value={engine}
-              disabled={busy || start.isPending}
+              disabled={repairBusy || start.isPending}
               onChange={(event) =>
                 setEngine(event.target.value as "native" | "openhands")
               }
@@ -154,35 +156,26 @@ export function RepairPanel({
             </select>
           </label>
           <Button
-            disabled={!modelReady || !targets.length || busy || start.isPending}
+            disabled={
+              !modelReady || !targets.length || repairBusy || start.isPending
+            }
             onClick={() => start.mutate()}
           >
             {start.isPending
               ? "正在提交…"
               : `生成修复补丁${targets.length ? `（${targets.length} 项）` : ""}`}
           </Button>
-          <ArrowRight
-            className="repair-flow-arrow"
-            size={18}
-            aria-hidden="true"
-          />
           <RepairActions
             key={record?.id ?? "empty"}
-            auditId={run.id}
             record={record}
-            preferredSuiteId={preferredSuiteId}
-            busy={busy}
-            modelReady={modelReady}
+            busy={comparisonBusy}
           />
         </div>
         {translate.error && (
           <p role="alert">中文修复解读生成失败：{translate.error.message}</p>
         )}
         <p className="page-note">
-          自动读取关联文件，使用平台验证环境、语法检查及 CodeQL 复扫；
-          {suite
-            ? "已匹配固定测试集，新补丁会按该测试集的预期行为修复并执行验证。"
-            : "前后验证使用匹配的固定测试集。"}
+          生成补丁时自动做语法检查和 CodeQL 复扫。项目验收测试可在下方单独运行。
         </p>
         {hasAiConfirmed && (
           <p className="page-note">
@@ -199,19 +192,20 @@ export function RepairPanel({
           </p>
         )}
         {start.error && <p role="alert">{start.error.message}</p>}
-        <details>
-          <summary>项目验收测试</summary>
-          <VerificationSuitePanel
-            auditId={run.id}
-            targets={targets}
-            suiteId={suite?.id ?? ""}
-            onSelect={setPreferredSuiteId}
-            modelReady={modelReady}
-            busy={busy}
-            stages={stages}
-          />
-        </details>
       </section>
+      {(testTargets.length > 0 || record) && (
+        <RepairTestsPanel
+          auditId={run.id}
+          targets={testTargets}
+          record={record}
+          suite={suite}
+          onSelectSuite={setPreferredSuiteId}
+          modelReady={modelReady}
+          suiteBusy={suiteBusy}
+          comparisonBusy={comparisonBusy}
+          stages={stages}
+        />
+      )}
       {candidates.error || repairs.error ? (
         <p role="alert">
           读取失败：{candidates.error?.message ?? repairs.error?.message}
@@ -232,7 +226,7 @@ export function RepairPanel({
               setFocused(id)
               setRecordId("")
             }}
-            busy={busy}
+            busy={repairBusy}
             records={records}
             stages={stages}
           />
@@ -277,16 +271,14 @@ export function RepairPanel({
                       本补丁关联 {record.candidate_ids.length}{" "}
                       个修复目标，下方展示完整补丁及实际验证范围。
                     </p>
-                    <RepairCard
-                      key={record.id}
-                      record={record}
-                      auditId={run.id}
-                    />
+                    <RepairCard key={record.id} record={record} />
                   </>
                 ) : (
                   <div className="downstream-empty">
                     <h4>该漏洞尚未生成补丁</h4>
-                    <p>核对左侧选中的目标后，使用上方“生成修复补丁”开始修复。</p>
+                    <p>
+                      核对左侧选中的目标后，使用上方“生成修复补丁”开始修复。
+                    </p>
                   </div>
                 )}
               </>

@@ -28,6 +28,26 @@ const rule = {
   },
   retrieval: [],
 }
+test("前后对比运行期间仍可提交规则草稿", async ({ page }) => {
+  await mockAuditApi(page, {
+    "/audits/task-1/candidates": [{ ...candidate, status: "confirmed" }],
+    "/audits/task-1/stages": [
+      {
+        id: "comparison-1",
+        kind: "verification",
+        status: "running",
+        phase: "verify_before_1",
+        created_at: "2026-11-30T08:00:00Z",
+        inputs: { repair_id: "repair-1" },
+        result: {},
+      },
+    ],
+  })
+  await page.goto("/audits/task-1?stage=rules")
+  await expect(
+    page.getByRole("button", { name: "生成规则", exact: true }),
+  ).toBeEnabled()
+})
 test("生成条件与缺少材料均直接说明", async ({ page }) => {
   await mockAuditApi(page, {
     "/audits/task-1/stages": [

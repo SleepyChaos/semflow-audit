@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
+import type { ReactNode } from "react"
 import { toast } from "sonner"
 import {
   type RepairComparison as Comparison,
@@ -22,101 +23,105 @@ export function RepairComparison({
   suiteId,
   busy,
   accepted,
-  readOnly = false,
+  patchAvailable,
+  children,
 }: {
   id: string
   comparison?: Comparison
   suiteId: string
   busy: boolean
   accepted: boolean
-  readOnly?: boolean
+  patchAvailable: boolean
+  children?: ReactNode
 }) {
   const cache = useQueryClient()
   const run = useMutation({
-    mutationFn: () =>
-      verifyRepair(id, suiteId || comparison?.identity?.suite_id || ""),
+    mutationFn: () => verifyRepair(id, suiteId),
     onSuccess: () => cache.invalidateQueries(),
     onError: (error: Error) => toast.error(error.message),
   })
   const status = comparison?.status ?? "missing"
   return (
     <section className="repair-comparison" aria-label="修复前后验证">
-      <h4>修复前后验证</h4>
-      <p className="comparison-status" data-status={status}>
-        {labels[status] ?? "验证状态待核实"}
-      </p>
-      <p>
-        {comparison?.summary ??
-          "语法通过或 AI 建议不能代替漏洞复现和修复后的实际测试。"}
-      </p>
-      {comparison?.error && <p role="alert">{comparison.error}</p>}
-      {!!comparison?.cases?.length && (
-        <div className="comparison-table-scroll">
-          <table className="comparison-table">
-            <thead>
-              <tr>
-                <th>测试及预期</th>
-                <th>修复前</th>
-                <th>补丁后</th>
-                <th>判断依据</th>
-              </tr>
-            </thead>
-            <tbody>
-              {comparison.cases.map((test) => (
-                <tr key={test.name}>
-                  <td>
-                    <strong>
-                      {test.category === "security" ? "安全测试" : "正常功能"}
-                    </strong>
-                    <p>{test.input_description}</p>
-                    <small>{test.expected_behavior}</small>
-                  </td>
-                  <td>
-                    {test.category === "security" &&
-                    test.before === "assertion_failed"
-                      ? "已复现风险"
-                      : test.before_label}
-                  </td>
-                  <td>{test.after_label}</td>
-                  <td>{test.reason}</td>
+      <details>
+        <summary>前后对比详情</summary>
+        <p className="comparison-status" data-status={status}>
+          {labels[status] ?? "验证状态待核实"}
+        </p>
+        <p>
+          {comparison?.summary ??
+            "语法通过或 AI 建议不能代替漏洞复现和修复后的实际测试。"}
+        </p>
+        {comparison?.error && <p role="alert">{comparison.error}</p>}
+        {!!comparison?.cases?.length && (
+          <div className="comparison-table-scroll">
+            <table className="comparison-table">
+              <thead>
+                <tr>
+                  <th>测试及预期</th>
+                  <th>修复前</th>
+                  <th>补丁后</th>
+                  <th>判断依据</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {comparison?.repetitions && (
-        <p className="page-note">
-          同一组测试重复运行 {comparison.repetitions}{" "}
-          轮。通过只覆盖列出的用例；未测试的业务路径与部署环境仍需核实。
-        </p>
-      )}
-      {comparison?.suite_created_before_repair === false && (
-        <p className="page-note">
-          这份测试是在补丁之后准备的，请重点核对断言是否覆盖了原问题。
-        </p>
-      )}
-      {!!comparison?.assumptions?.length && (
-        <ul>
-          {comparison.assumptions.map((text) => (
-            <li key={text}>{text}</li>
-          ))}
-        </ul>
-      )}
-      {!!comparison?.runs && (
-        <details>
-          <summary>查看逐轮运行记录</summary>
-          <pre className="source-code">
-            {JSON.stringify(comparison.runs, null, 2)}
-          </pre>
-        </details>
-      )}
-      {!accepted && !readOnly && (
+              </thead>
+              <tbody>
+                {comparison.cases.map((test) => (
+                  <tr key={test.name}>
+                    <td>
+                      <strong>
+                        {test.category === "security" ? "安全测试" : "正常功能"}
+                      </strong>
+                      <p>{test.input_description}</p>
+                      <small>{test.expected_behavior}</small>
+                    </td>
+                    <td>
+                      {test.category === "security" &&
+                      test.before === "assertion_failed"
+                        ? "已复现风险"
+                        : test.before_label}
+                    </td>
+                    <td>{test.after_label}</td>
+                    <td>{test.reason}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {comparison?.repetitions && (
+          <p className="page-note">
+            同一组测试重复运行 {comparison.repetitions}{" "}
+            轮。通过只覆盖列出的用例；未测试的业务路径与部署环境仍需核实。
+          </p>
+        )}
+        {comparison?.suite_created_before_repair === false && (
+          <p className="page-note">
+            这份测试是在补丁之后准备的，请重点核对断言是否覆盖了原问题。
+          </p>
+        )}
+        {!!comparison?.assumptions?.length && (
+          <ul>
+            {comparison.assumptions.map((text) => (
+              <li key={text}>{text}</li>
+            ))}
+          </ul>
+        )}
+        {!!comparison?.runs && (
+          <details>
+            <summary>查看逐轮运行记录</summary>
+            <pre className="source-code">
+              {JSON.stringify(comparison.runs, null, 2)}
+            </pre>
+          </details>
+        )}
+        {children}
+      </details>
+      {!accepted && patchAvailable && (
         <>
           <Button
             variant="outline"
             disabled={
-              !(suiteId || comparison?.identity?.suite_id) ||
+              !suiteId ||
               busy ||
               run.isPending ||
               ["queued", "running"].includes(status)
@@ -125,9 +130,9 @@ export function RepairComparison({
           >
             运行修复前后对比
           </Button>
-          {!suiteId && !comparison?.identity?.suite_id && (
+          {!suiteId && (
             <p className="page-note">
-              先在上方选择覆盖修复目标的项目验收测试集。
+              可在项目验收测试中选择与补丁目标一致的测试集。
             </p>
           )}
         </>

@@ -4,6 +4,7 @@ export interface WorkflowStep {
   title: string
   detail: string
   status: "waiting" | "active" | "done" | "attention"
+  attentionLabel?: string
 }
 export function WorkflowSteps({
   steps,
@@ -41,7 +42,7 @@ export function WorkflowSteps({
                   {step.status === "done"
                     ? "已完成"
                     : step.status === "attention"
-                      ? "受阻"
+                      ? (step.attentionLabel ?? "受阻")
                       : step.status === "active"
                         ? "待完成"
                         : "待开始"}
