@@ -50,7 +50,7 @@ export function RepairComparison({
         </p>
         <p>
           {comparison?.summary ??
-            "语法通过或 AI 建议不能代替漏洞复现和修复后的实际测试。"}
+            "前后对比使用同一套测试，分别记录原版基线和补丁后的结果。"}
         </p>
         {comparison?.error && <p role="alert">{comparison.error}</p>}
         {!!comparison?.cases?.length && (

@@ -132,6 +132,12 @@ test("测试证据不足时仍能下载草稿并进入规则生成", async ({ pa
       {
         ...record,
         acceptance_ready: false,
+        validation_summary: [
+          { label: "语法检查", status: "通过" },
+          { label: "项目测试", status: "未执行" },
+          { label: "功能测试", status: "未执行" },
+          { label: "漏洞验证", status: "证据不足" },
+        ],
         comparison: {
           ...comparison,
           status: "inconclusive",

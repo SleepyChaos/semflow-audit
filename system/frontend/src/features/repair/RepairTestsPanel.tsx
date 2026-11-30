@@ -39,7 +39,11 @@ export function RepairTestsPanel({
 }) {
   const status = record?.comparison?.status ?? "missing"
   const comparison = comparisonStatuses[status] ?? "未运行"
-  const checks = record?.validation_summary ?? []
+  // The API's reader summary also contains rows derived from the comparison.
+  // Here the comparison has its own status and case table.
+  const checks = (record?.validation_summary ?? []).filter(
+    ({ label }) => label !== "功能测试" && label !== "漏洞验证",
+  )
   const invalidComparison = [
     "failed",
     "inconclusive",
@@ -56,12 +60,20 @@ export function RepairTestsPanel({
         <p>查看自动检查、选择项目测试集和运行前后对比。</p>
       </div>
       <div className="rule-validation-grid">
-        {checks.map(({ label, status: check }) => (
-          <div key={label} data-status={checkTone(check)}>
-            <span>{label}</span>
-            <strong>{check}</strong>
-          </div>
-        ))}
+        {checks
+          .filter(
+            ({ label, status: check }) =>
+              label !== "项目测试" || check !== "未执行",
+          )
+          .map(({ label, status: check }) => (
+            <div
+              key={label}
+              data-status={check === "需复核" ? "attention" : checkTone(check)}
+            >
+              <span>{label}</span>
+              <strong>{check}</strong>
+            </div>
+          ))}
         <div data-status={suiteBusy ? "active" : suite ? "done" : "waiting"}>
           <span>项目测试集</span>
           <strong>
