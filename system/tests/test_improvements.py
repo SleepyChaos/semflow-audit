@@ -17,9 +17,11 @@ from app.persistence.stage_models import Candidate, StageRun
 from app.persistence.stage_repository import StageRepository
 from app.services.review import ReviewService
 from app.services.rule_holdouts import (
+    OPS,
     catalog,
     check_modern_validation,
     dataset,
+    holdout_metadata,
     validation_fingerprint,
 )
 from sqlmodel import Session, select
@@ -279,11 +281,38 @@ def test_rule_validation_persists_result_without_detached_session(
 def test_independent_fixture_sources_are_syntactically_valid():
     from app.adapters.syntax import check_syntax
 
-    for entry in catalog():
-        data = dataset(entry["id"])
-        for fixture in data["fixtures"].values():
-            for name, content in fixture["files"].items():
-                check_syntax(name, content)
+    for language, operation in OPS:
+        for purpose in ("review_anchor", "vulnerability_detector"):
+            identifier = f"{language}-{operation}-{purpose}-v1"
+            data = dataset(identifier)
+            assert holdout_metadata(identifier)["hash"] == data["hash"]
+            for fixture in data["fixtures"].values():
+                for name, content in fixture["files"].items():
+                    check_syntax(name, content)
+
+
+def test_platform_uses_research_metadata_to_validate_credential_holdout():
+    identifier = "python-hardcoded_credentials-vulnerability_detector-v1"
+    metadata = holdout_metadata(identifier)
+    assert metadata in catalog() and "fixtures" not in metadata
+    rule = RuleVersion(
+        owner_id=uuid4(),
+        audit_id=uuid4(),
+        stage_id=uuid4(),
+        title="Configuration rule",
+        language="python",
+        query="select 1",
+        purpose="vulnerability_detector",
+        holdout_id=identifier,
+    )
+    rule.validation = {
+        "validation_fingerprint": validation_fingerprint(rule),
+        "independent_holdout": {"status": "passed", "dataset_hash": metadata["hash"]},
+    }
+    check_modern_validation(rule)
+    rule.validation["independent_holdout"]["dataset_hash"] = "changed"
+    with pytest.raises(AuditError, match="独立样本集已变化"):
+        check_modern_validation(rule)
 
 
 def test_new_api_uses_validated_semantic_versions_and_rejects_wrong_holdout(
@@ -299,7 +328,11 @@ def test_new_api_uses_validated_semantic_versions_and_rejects_wrong_holdout(
     scout = api.post(f"/api/v1/audits/{identifier}/scout", json={})
     assert scout.status_code == 201 and scout.json()["prompt_version"] == "7"
     holdouts = api.get("/api/v1/rules/holdouts")
-    assert holdouts.status_code == 200 and len(holdouts.json()) == 12
+    assert holdouts.status_code == 200
+    assert any(
+        entry["id"] == "python-hardcoded_credentials-vulnerability_detector-v1"
+        for entry in holdouts.json()
+    )
     wrong = api.post(
         f"/api/v1/audits/{identifier}/rule",
         json={

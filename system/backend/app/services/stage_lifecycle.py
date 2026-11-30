@@ -50,10 +50,10 @@ def validate_targets(session: Session, audit: AuditRun, kind: str, inputs: dict)
 
         candidate_scope(audit.id, inputs["candidate_ids"])
     elif kind == "rule" and inputs.get("holdout_id"):
-        from app.services.rule_holdouts import dataset
+        from app.services.rule_holdouts import holdout_metadata
 
         try:
-            data = dataset(inputs["holdout_id"])
+            data = holdout_metadata(inputs["holdout_id"])
         except AuditError as exc:
             raise AuditError(str(exc), code="invalid_input") from exc
         if (data["language"], data["purpose"]) != (audit.language, inputs["purpose"]):

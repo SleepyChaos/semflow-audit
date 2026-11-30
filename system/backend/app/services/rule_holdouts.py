@@ -108,15 +108,16 @@ def dataset(identifier: str) -> dict:
 
 
 def catalog():
-    return [
-        {
-            k: v
-            for k, v in dataset(f"{language}-{operation}-{purpose}-v1").items()
-            if k != "fixtures"
-        }
-        for language, operation in OPS
-        for purpose in ("review_anchor", "vulnerability_detector")
-    ]
+    from semflow_research.public.holdouts import catalog as research_catalog
+
+    return research_catalog()
+
+
+def holdout_metadata(identifier):
+    info = next((row for row in catalog() if row["id"] == identifier), None)
+    if info is None:
+        raise AuditError("独立样本集不存在")
+    return info
 
 
 def validation_fingerprint(rule) -> str:
@@ -154,5 +155,5 @@ def check_modern_validation(rule):
     independent = rule.validation.get("independent_holdout", {})
     if independent.get("status") != "passed" or not rule.holdout_id:
         raise AuditError("规则发布需要独立样本验收")
-    if independent.get("dataset_hash") != dataset(rule.holdout_id)["hash"]:
+    if independent.get("dataset_hash") != holdout_metadata(rule.holdout_id)["hash"]:
         raise AuditError("独立样本集已变化，必须重新验收")
