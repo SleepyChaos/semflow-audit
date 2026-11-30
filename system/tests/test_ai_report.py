@@ -193,6 +193,7 @@ def test_batched_generation_includes_every_candidate_in_final_ai_narrative(tmp_p
             return schema.model_validate(narrative)
 
     service = ReportService.__new__(ReportService)
+    service.stage = SimpleNamespace(prompt_version="5")
     service.stage_id, service.directory, service.provider = (
         "test-only",
         tmp_path,

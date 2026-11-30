@@ -10,6 +10,8 @@ class ReportState(TypedDict, total=False):
     source_fingerprint: str
     material_fingerprint: str
     narrative: dict
+    reused_from: str
+    origin_model: str | None
     saved: bool
 
 

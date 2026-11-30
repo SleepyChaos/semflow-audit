@@ -148,7 +148,6 @@ def generate_report(
     audit_id: UUID, body: ReportRequest, session: SessionDep, workspace: LocalWorkspace
 ):
     from app.persistence.stage_models import StageRun
-    from app.services.report_generation import source_fingerprint
 
     if not audit_settings.AI_MODEL or not audit_settings.AI_BASE_URL:
         raise HTTPException(409, "请先配置模型服务，中文 AI 报告不能使用模板代替")
@@ -167,7 +166,7 @@ def generate_report(
     return create_stage(
         audit_id,
         "report",
-        {"source_fingerprint": source_fingerprint(document)},
+        {"force_narrative": body.force},
         session,
         workspace,
     )

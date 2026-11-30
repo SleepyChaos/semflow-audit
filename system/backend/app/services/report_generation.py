@@ -6,11 +6,13 @@ import json
 from sqlmodel import Session
 
 from app.adapters.artifacts import ArtifactStore
-from app.contracts.ai_report import AIReportResponse
+from app.adapters.snapshot import snapshot_digest
+from app.contracts.ai_report import AIReportResponse, ReportIssue
 from app.core.db import engine
 from app.domain.audit import AuditError
 from app.persistence.audit_repository import AuditRepository
 from app.persistence.stage_repository import StageRepository
+from app.services import report_cache
 from app.services.report_materials import combine_reports, redact, report_batches
 from app.services.report_overview import overview_material
 
@@ -109,15 +111,19 @@ def source_fingerprint(report: dict) -> str:
 
 
 def validate_response(response: AIReportResponse, source: dict):
+    validate_issues(response.issues, source)
+
+
+def validate_issues(issues, source):
     candidates = {row["id"]: row for row in source["candidates"]}
-    identifiers = [item.candidate_id for item in response.issues]
+    identifiers = [item.candidate_id for item in issues]
     if len(identifiers) != len(set(identifiers)) or set(identifiers) != set(candidates):
         raise AuditError(
             "AI 报告遗漏、重复或新增了候选，不能作为完整报告",
             code="report_identity_error",
         )
     known = {row["id"] for row in source["evidence"]}
-    for issue in response.issues:
+    for issue in issues:
         permitted = set(candidates[issue.candidate_id].get("evidence_ids", [])) & known
         if not set(issue.evidence_ids).issubset(permitted) or (
             permitted and not issue.evidence_ids
@@ -197,15 +203,27 @@ class ReportService:
                 "报告生成前审计结果已变化，请重新生成", code="report_stale"
             )
         source = report_source(report)
+        if (
+            self.stage.prompt_version == "6"
+            and snapshot_digest(ArtifactStore().source(str(self.audit.source_run_id)))
+            != self.audit.snapshot_hash
+        ):
+            raise AuditError("报告源码快照已变化", code="integrity_error")
         # Recheck cited records against their real immutable source before sending.
         if source["evidence"]:
             from uuid import UUID
 
             from app.services.evidence import valid_evidence
 
-            valid_evidence(
+            evidence = valid_evidence(
                 self.audit.id, [UUID(row["id"]) for row in source["evidence"]], False
             )
+            if self.stage.prompt_version == "6" and any(
+                row.snapshot_hash != self.audit.snapshot_hash
+                or hashlib.sha256(row.content.encode()).hexdigest() != row.digest
+                for row in evidence
+            ):
+                raise AuditError("报告证据已变化", code="integrity_error")
         path = self.directory / "report-source.json"
         path.write_text(
             json.dumps(source, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -228,6 +246,32 @@ class ReportService:
         ).hexdigest()
         if actual != state["material_fingerprint"]:
             raise AuditError("报告冻结材料被修改，不能继续生成", code="integrity_error")
+        if self.stage.prompt_version == "6":
+            source, _ = report_cache.cache_material(source)
+            key = report_cache.cache_key(self.stage, source)
+            cached = (
+                None
+                if self.stage.inputs.get("force_narrative")
+                else report_cache.find_narrative(self.audit, self.stage, key)
+            )
+            if cached:
+                narrative, origin, model = cached
+                try:
+                    validate_issues(
+                        [
+                            ReportIssue.model_validate(row)
+                            for row in narrative["issues"]
+                        ],
+                        source,
+                    )
+                except AuditError, KeyError, TypeError, ValueError:
+                    pass
+                else:
+                    return {
+                        "narrative": narrative,
+                        "reused_from": origin,
+                        "origin_model": model,
+                    }
         responses = []
         batches = [overview_material(source), *report_batches(source)]
         for index, batch in enumerate(batches):
@@ -247,7 +291,8 @@ class ReportService:
 
     def save(self, state):
         self.repository.active(self.stage_id)
-        if source_fingerprint(self.current()) != state["source_fingerprint"]:
+        report = self.current()
+        if source_fingerprint(report) != state["source_fingerprint"]:
             raise AuditError(
                 "生成期间判断或验证结果已变化，请重新生成报告", code="report_stale"
             )
@@ -255,6 +300,34 @@ class ReportService:
             "source_fingerprint": state["source_fingerprint"],
             "narrative": state["narrative"],
         }
+        origin = state.get("reused_from")
+        if self.stage.prompt_version == "6":
+            current_source = report_source(report)
+            source, aliases = report_cache.cache_material(current_source)
+            result["narrative"] = report_cache.local_narrative(
+                state["narrative"], aliases, report["audit"]["project_name"]
+            )
+            validate_issues(
+                [
+                    ReportIssue.model_validate(row)
+                    for row in result["narrative"]["issues"]
+                ],
+                current_source,
+            )
+            if origin is None:
+                receipt = {
+                    "key": report_cache.cache_key(self.stage, source),
+                    "narrative": state["narrative"],
+                    "narrative_sha256": report_cache.digest(state["narrative"]),
+                    "result_sha256": report_cache.digest(result),
+                }
+                (self.directory / report_cache.CACHE_FILE).write_text(
+                    json.dumps(receipt, ensure_ascii=False), encoding="utf-8"
+                )
+            else:
+                (self.directory / "report-cache-provenance.json").write_text(
+                    json.dumps({"origin_stage_id": origin}), encoding="utf-8"
+                )
         (self.directory / "ai-report.json").write_text(
             json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
         )
@@ -263,7 +336,7 @@ class ReportService:
             status="completed",
             phase="chinese_report_ready",
             result=result,
-            model=self.provider.model,
-            usage=self.provider.usage,
+            model=state.get("origin_model") if origin else self.provider.model,
+            usage={} if origin else self.provider.usage,
         )
         return {"saved": True}

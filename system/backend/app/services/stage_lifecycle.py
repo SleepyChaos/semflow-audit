@@ -127,7 +127,12 @@ def create_stage_run(
         from app.services.report_generation import source_fingerprint
         from app.services.reports import build_report
 
-        inputs = {"source_fingerprint": source_fingerprint(build_report(session, run))}
+        # Internal ReportRequest.force flag consumed by ReportService.generate.
+        # A manual refresh executes the model and publishes a replacement cache entry.
+        inputs = {
+            "source_fingerprint": source_fingerprint(build_report(session, run)),
+            **({"force_narrative": True} if inputs.get("force_narrative") else {}),
+        }
     from app.adapters.ai.repair_policy import new_stage_policy
 
     use_research = (
@@ -149,7 +154,9 @@ def create_stage_run(
         or (kind == "rule" and version == "8")
     )
     frozen_policy = policy if policy is not None else new_stage_policy(kind, version)
-    if use_research and kind != "verification":
+    if (use_research and kind != "verification") or (
+        kind == "report" and version == "6"
+    ):
         from app.research_bridge.requests import freeze_policy
 
         frozen_policy = freeze_policy(kind, version, frozen_policy)
