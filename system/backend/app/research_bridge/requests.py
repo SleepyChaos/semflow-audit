@@ -123,7 +123,11 @@ def freeze_stage(binding, stage, audit, *, session=None):
             "language": audit.language,
             "implementation": {
                 "method_id": "semflow." + stage.kind,
-                "method_version": stage.prompt_version,
+                # Prompt 13 uses the existing evidence-only assessment method;
+                # method 12 requires a different model response schema.
+                "method_version": "10"
+                if stage.kind == "review" and stage.prompt_version == "13"
+                else stage.prompt_version,
                 "code_digest": code_digest(),
                 "dependency_lock_digest": hashlib.sha256(
                     (ROOT / "system/uv.lock").read_bytes()

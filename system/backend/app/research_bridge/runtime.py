@@ -57,6 +57,30 @@ def execute_bound(stage_id, *, model=None):
             if current.status == "cancelled" or parent.status == "cancelled":
                 raise ExecutionCancelled("平台已请求取消，科研执行在安全边界停止")
 
+    if spec.implementation.code_digest != code_digest():
+        raise AuditError(
+            "已绑定科研实现发生变化，请创建新执行；不重放旧任务", code="integrity_error"
+        )
+    if spec.operation == "review" and spec.prompts[0].version == "13":
+        from app.research_bridge.review_cache import reuse_review
+
+        with Session(engine) as session:
+            binding = session.exec(
+                select(ResearchBinding)
+                .where(ResearchBinding.stage_id == UUID(str(stage_id)))
+                .with_for_update()
+            ).one()
+            stage = session.exec(
+                select(StageRun)
+                .where(StageRun.id == binding.stage_id)
+                .with_for_update()
+            ).one()
+            audit = session.get(AuditRun, stage.audit_id)
+            reused = reuse_review(
+                session, binding, stage, audit, spec, root=research_root()
+            )
+            if reused is not None:
+                return reused
     context = prepare(
         spec,
         root=research_root(),
@@ -64,10 +88,6 @@ def execute_bound(stage_id, *, model=None):
         model=model,
         control_guard=active,
     )
-    if spec.implementation.code_digest != code_digest():
-        raise AuditError(
-            "已绑定科研实现发生变化，请创建新执行；不重放旧任务", code="integrity_error"
-        )
     result = discovery.execute(spec, context)
     with Session(engine) as session:
         binding = session.exec(

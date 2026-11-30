@@ -1,7 +1,10 @@
 """Platform review calls the same unified research graph with frozen real evidence."""
 
+from uuid import UUID
+
+import pytest
 from app.main import app
-from app.persistence.stage_models import Candidate
+from app.persistence.stage_models import Candidate, Evidence
 from app.research_bridge.models import ResearchBinding
 from app.research_bridge.requests import research_root
 from app.runtime.scans import run_scan
@@ -11,7 +14,7 @@ from fastapi.testclient import TestClient
 from semflow_research.public.discovery_results import read_result
 from sqlmodel import Session, select
 
-from tests.research_bridge_cases import upload
+from tests.research_bridge_cases import CurrentScoutModel, upload
 
 
 class ReviewModel:
@@ -88,8 +91,9 @@ def test_new_review_runs_kernel_and_preserves_static_identity_and_human_gate(
         assert result.json()[0]["status"] == "pending"
 
 
-def test_current_review_method_keeps_uncertain_verdict_and_materials_api(
-    bridge_case, scanner
+@pytest.mark.parametrize("dual", [False, True])
+def test_source_review_reuses_across_uploads_and_keeps_uncertain_verdict(
+    bridge_case, scanner, dual
 ):
     from semflow_contracts.modelio.unified_review import UnifiedReviewResponse
 
@@ -119,22 +123,14 @@ def test_current_review_method_keeps_uncertain_verdict_and_materials_api(
                     }
                     for name in ("operation", "input_or_policy", "unsafe_protection")
                 ]
-                row["detail"] = {
-                    "title": "动态执行操作",
-                    "description": "本项目源码中可观察到动态执行操作，尚待核实调用方。",
-                    "impact": "如果输入可由攻击者控制，可能执行非预期的代码。",
-                    "evidence_ids": row["evidence_ids"],
-                    "exploitation": {
-                        "status": "missing_preconditions",
-                        "expected_result": "由于信任边界未知，本轮没有实际执行利用验证。",
-                        "evidence_ids": [],
-                    },
-                }
             return schema.model_validate(body)
 
     db, owner, _, _ = bridge_case
-    audit = upload(bridge_case)
-    assert run_scan(str(audit.id)).status == "completed"
+    audit = upload(bridge_case, dual=dual)
+    assert (
+        run_scan(str(audit.id), model=CurrentScoutModel() if dual else None).status
+        == "completed"
+    )
     with Session(db) as session:
         stage = create_stage_run(
             session,
@@ -143,31 +139,89 @@ def test_current_review_method_keeps_uncertain_verdict_and_materials_api(
             "review",
             {"max_steps": 1, "supplement_insufficient": False},
         )
-        assert stage.prompt_version == "12"
+        assert stage.prompt_version == "13"
     model = CurrentReviewModel()
     result = run_stage(str(stage.id), kernel_model_factory=lambda: model)
     assert result.status == "completed", result.error
+    expected_calls = 2 if dual else 1
+    assert model.usage["calls"] == expected_calls
     with Session(db) as session:
         row = session.exec(
-            select(Candidate).where(Candidate.stage_id == stage.id)
+            select(Candidate).where(
+                Candidate.stage_id == stage.id, Candidate.origin == "static"
+            )
         ).one()
         assert row.model_assessment == "insufficient" and row.status == "pending"
     with TestClient(app) as client:
         materials = client.get(f"/api/v1/stages/{stage.id}/materials")
         assert materials.status_code == 200, materials.text
-        assert materials.json()["entries"][0]["candidate_id"] == str(row.id)
+        assert str(row.id) in {
+            entry["candidate_id"] for entry in materials.json()["entries"]
+        }
         assert (
             client.get(f"/api/v1/audits/{audit.id}/candidates").json()[0]["status"]
             == "pending"
         )
+    another = upload(bridge_case, dual=dual)
+    assert (
+        run_scan(str(another.id), model=CurrentScoutModel() if dual else None).status
+        == "completed"
+    )
+    for steps in (1, 2):
+        with Session(db) as session:
+            repeated = create_stage_run(
+                session,
+                another.id,
+                owner,
+                "review",
+                {"max_steps": steps, "supplement_insufficient": False},
+            )
+        repeat_model = CurrentReviewModel()
+        replayed = run_stage(
+            str(repeated.id), kernel_model_factory=lambda model=repeat_model: model
+        )
+        assert replayed.status == "completed", replayed.error
+        assert repeat_model.usage["calls"] == (0 if steps == 1 else expected_calls)
+        if steps != 1:
+            continue
+        assert replayed.result["research_receipt"] == result.result["research_receipt"]
+        with Session(db) as session:
+            candidate = session.exec(
+                select(Candidate).where(
+                    Candidate.stage_id == repeated.id, Candidate.origin == "static"
+                )
+            ).one()
+            assert candidate.id != row.id and candidate.audit_id == another.id
+            assert (
+                candidate.status == "pending"
+                and candidate.model_assessment == "insufficient"
+            )
+            assert candidate.evidence_ids
+            assert set(candidate.evidence_ids).isdisjoint(row.evidence_ids)
+            assert all(
+                evidence.audit_id == another.id
+                for evidence in session.exec(
+                    select(Evidence).where(Evidence.stage_id == repeated.id)
+                )
+            )
+            if dual:
+                scout = session.exec(
+                    select(Candidate).where(
+                        Candidate.stage_id == repeated.id, Candidate.origin == "ai"
+                    )
+                ).one()
+                assert scout.related_target
+                source_scout = session.get(Candidate, UUID(scout.related_target))
+                assert (
+                    source_scout.audit_id == another.id
+                    and source_scout.stage_id != repeated.id
+                )
 
 
 def test_dual_discovery_and_platform_review_preserve_both_inputs_and_scout_provenance(
     bridge_case, scanner, monkeypatch
 ):
     from app.adapters.codeql.scanner import CodeQLScanner
-
-    from tests.research_bridge_cases import CurrentScoutModel
 
     monkeypatch.setattr(CodeQLScanner, "version", lambda self: "scripted-codeql")
     db, owner, _, _ = bridge_case

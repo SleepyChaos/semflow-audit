@@ -60,7 +60,7 @@ def originals(session, stage, audit):
     )
 
 
-def _bundle(root, ref, schema, snapshot_id):
+def read_cache_bundle(root, ref, schema, snapshot_id):
     if ref.entity_ids:
         raise ValueError("Stage cache expects the complete caller-owned bundle")
     artifact = ref.artifact
@@ -78,9 +78,11 @@ def confirmed_targets(targets, *, root, snapshot_id):
     """Compare validated code evidence and the current human decision by content."""
     if targets.snapshot_id != snapshot_id:
         raise ValueError("Frozen targets belong to another snapshot")
-    candidates = _bundle(root, targets.candidates, CandidateBundle, snapshot_id)
-    evidence = _bundle(root, targets.evidence, EvidenceBundle, snapshot_id)
-    decisions = _bundle(root, targets.decisions, DecisionBundle, snapshot_id)
+    candidates = read_cache_bundle(
+        root, targets.candidates, CandidateBundle, snapshot_id
+    )
+    evidence = read_cache_bundle(root, targets.evidence, EvidenceBundle, snapshot_id)
+    decisions = read_cache_bundle(root, targets.decisions, DecisionBundle, snapshot_id)
     by_candidate = {row.target.entity_id: row for row in decisions}
     by_evidence = {row.evidence_id: row for row in evidence}
 
@@ -112,7 +114,7 @@ def confirmed_targets(targets, *, root, snapshot_id):
         )
         if row.static_finding_ref:
             reference = row.static_finding_ref
-            records = _bundle(
+            records = read_cache_bundle(
                 root,
                 BundleRef(artifact=reference.bundle),
                 StaticFindingBundle,
