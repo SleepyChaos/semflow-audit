@@ -28,10 +28,17 @@ def _verify_bound(record, audit):
             if record.validation.get("research_manifest"):
                 raise AuditError("科研修复绑定丢失", code="integrity_error")
             return False
-        envelope = inspect(binding.execution_id, root=research_root())
+        origin = (
+            session.get(ResearchBinding, binding.receipt_execution_id)
+            if binding.receipt_execution_id != binding.execution_id
+            else binding
+        )
+        if origin is None:
+            raise AuditError("缓存修复收据绑定丢失", code="integrity_error")
+        envelope = inspect(origin.execution_id, root=research_root())
         if envelope is None:
             raise AuditError("科研修复没有已发布收据", code="integrity_error")
-        envelope = verify_receipt(binding, audit, envelope)
+        envelope = verify_receipt(origin, audit, envelope)
         result = envelope.result
         if not isinstance(result, RepairResult):
             raise AuditError("科研修复没有类型化产物", code="integrity_error")
@@ -40,7 +47,22 @@ def _verify_bound(record, audit):
             record.stage_id, f"{binding.execution_id}/{result.repair_id}"
         )
         stage = session.get(StageRun, record.stage_id)
-        targets = platform_targets(binding, result, stage.inputs["candidate_ids"])
+        if origin is binding:
+            targets = platform_targets(binding, result, stage.inputs["candidate_ids"])
+        else:
+            from app.research_bridge.repair_cache import cached_targets
+
+            targets, aliases = cached_targets(
+                binding,
+                origin,
+                result,
+                stage.inputs["candidate_ids"],
+                root=research_root(),
+            )
+            if any(
+                binding.entity_map.get(key) != value for key, value in aliases.items()
+            ):
+                raise AuditError("缓存修复目标映射发生变化", code="integrity_error")
         view = read_projection(result, root=research_root())
         # WIRE-RECV:research.repair_attempts — peer: repair_projection.validation_view.
         # AGENT: public artifact hashes and legacy native graph hashes are different

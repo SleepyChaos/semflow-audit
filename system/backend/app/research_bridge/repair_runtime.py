@@ -30,6 +30,8 @@ def execute_bound(stage_id, *, model=None):
         ).one()
         stage = session.get(StageRun, binding.stage_id)
         audit = session.get(AuditRun, stage.audit_id)
+        if binding.manifest and binding.receipt_execution_id != binding.execution_id:
+            return stage
         if binding.request:
             published = inspect(
                 binding.execution_id, root=research_root(), missing_ok=True
@@ -69,7 +71,25 @@ def execute_bound(stage_id, *, model=None):
         != hashlib.sha256((ROOT / "system/uv.lock").read_bytes()).hexdigest()
     ):
         raise AuditError("科研依赖锁已变化，请创建新执行", code="integrity_error")
-    if spec.operation == "verify":
+    if spec.operation == "generate":
+        from app.research_bridge.repair_cache import reuse_repair
+
+        with Session(engine) as session:
+            stage = session.exec(
+                select(StageRun)
+                .where(StageRun.id == UUID(str(stage_id)))
+                .with_for_update()
+            ).one()
+            audit = session.get(AuditRun, stage.audit_id)
+            binding = session.exec(
+                select(ResearchBinding).where(ResearchBinding.stage_id == stage.id)
+            ).one()
+            reused = reuse_repair(
+                session, binding, stage, audit, spec, root=research_root()
+            )
+            if reused is not None:
+                return reused
+    elif spec.operation == "verify":
         from app.research_bridge.comparison_cache import reuse_comparison
 
         with Session(engine) as session:

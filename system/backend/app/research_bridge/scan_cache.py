@@ -5,21 +5,19 @@ import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from semflow_contracts.common import ArtifactRef
-from semflow_contracts.errors import ResearchError
 from semflow_contracts.runs import ScoutSpec, validate_spec
 from semflow_research.public.runs import inspect
 from sqlmodel import Session, col, select
 
 from app.adapters.artifacts import ArtifactStore
 from app.adapters.codeql.scanner import CodeQLScanner
-from app.domain.audit import AuditError
 from app.persistence.audit_models import AuditRun
 from app.persistence.stage_models import StageRun
 from app.research_bridge.models import ResearchAuditBinding, ResearchBinding
 from app.research_bridge.requests import research_root
 from app.research_bridge.scan_projection import project_scan
 from app.research_bridge.scan_requests import attach_scout
+from app.research_bridge.stage_cache import CACHE_MISS, content_identity
 
 logger = logging.getLogger(__name__)
 
@@ -31,34 +29,12 @@ CODEQL_SETTINGS = (
     "CODEQL_THREADS",
 )
 SCOUT_SETTINGS = ("AI_BASE_URL", "SEMANTIC_TOOL_LIMIT")
-CACHE_MISS = (AuditError, ResearchError, OSError, KeyError, ValueError)
-
-
-def _content_identity(value):
-    if isinstance(value, list):
-        return [_content_identity(item) for item in value]
-    if isinstance(value, dict):
-        if value.keys() == ArtifactRef.model_fields.keys():
-            # The store allocates an opaque ID and owner for each reference.
-            # The semantic identity is the exact bytes and their interpretation.
-            return {
-                key: value[key]
-                for key in (
-                    "kind",
-                    "schema_version",
-                    "sha256",
-                    "size_bytes",
-                    "media_type",
-                )
-            }
-        return {key: _content_identity(item) for key, item in value.items()}
-    return value
 
 
 def _identity(spec):
     value = spec.model_dump(mode="json", exclude={"execution_id"})
     value["source"].pop("snapshot_id")
-    return _content_identity(value)
+    return content_identity(value)
 
 
 def _scout_origin(session, origin, result, root):

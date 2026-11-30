@@ -52,7 +52,7 @@ def validation_view(result, envelope, projection, *, compatibility=None):
     }
 
 
-def project_repair(session, binding, result, *, root):
+def project_repair(session, binding, result, *, root, reused_from=None):
     # WIRE-RECV:research.result — peer: execution.execute / repair_runtime.execute_bound.
     # AGENT: projection copies immutable bytes/statuses only; it never accepts a
     # patch or overwrites a human decision. Change sender and schema together.
@@ -68,7 +68,10 @@ def project_repair(session, binding, result, *, root):
     stage = session.exec(
         select(StageRun).where(StageRun.id == binding.stage_id).with_for_update()
     ).one()
-    envelope = verify_receipt(binding, session.get(AuditRun, stage.audit_id), envelope)
+    receipt_binding = reused_from if reused_from is not None else binding
+    envelope = verify_receipt(
+        receipt_binding, session.get(AuditRun, stage.audit_id), envelope
+    )
     manifest = envelope.manifest.model_dump(mode="json")
     if binding.manifest is not None and binding.manifest != manifest:
         raise AuditError("修复结果清单已变化", code="integrity_error")
@@ -88,6 +91,15 @@ def project_repair(session, binding, result, *, root):
         if not isinstance(envelope.result, RepairResult):
             raise AuditError("科研结果不是 RepairResult", code="identity_mismatch")
         result = envelope.result
+        if reused_from is None:
+            targets = platform_targets(binding, result, stage.inputs["candidate_ids"])
+        else:
+            from app.research_bridge.repair_cache import cached_targets
+
+            targets, aliases = cached_targets(
+                binding, reused_from, result, stage.inputs["candidate_ids"], root=root
+            )
+            binding.entity_map = {**binding.entity_map, **aliases}
         directory = ArtifactStore().directory(str(stage.id))
         directory.mkdir(parents=True, exist_ok=True)
         projection = materialize_projection(result, root=root, target=directory)
@@ -98,7 +110,6 @@ def project_repair(session, binding, result, *, root):
         identifier = uuid5(stage.id, key)
         if key in binding.entity_map and binding.entity_map[key] != str(identifier):
             raise AuditError("修复身份映射已变化", code="identity_mismatch")
-        targets = platform_targets(binding, result, stage.inputs["candidate_ids"])
         from app.research_bridge.repair_check_views import identity
 
         validation = validation_view(
@@ -156,7 +167,9 @@ def project_repair(session, binding, result, *, root):
         )
         stage.error = envelope.failure.message if envelope.failure else None
         stage.result = projected
-        stage.usage = envelope.usage.model_dump(mode="json")
+        stage.usage = (
+            envelope.usage.model_dump(mode="json") if reused_from is None else {}
+        )
         stage.updated_at = get_datetime_utc()
         binding.manifest = manifest
         session.add(stage)

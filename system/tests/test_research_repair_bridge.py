@@ -1,7 +1,8 @@
 """Native repair bridge freezes human confirmed platform targets into typed inputs."""
 
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+import pytest
 from app.persistence.audit_models import AuditRun
 from app.persistence.stage_models import StageRun
 from app.research_bridge.models import ResearchBinding
@@ -9,6 +10,55 @@ from app.research_bridge.repair_requests import freeze_repair
 from sqlmodel import Session, select
 
 from tests.research_repair_cases import create_confirmed_repair
+
+
+@pytest.mark.parametrize("changed_decision", [False, True])
+def test_native_repair_cache_across_uploads(
+    bridge_case, scanner, repair_model, syntax, monkeypatch, changed_decision
+):
+    from app.adapters.codeql.scanner import CodeQLScanner
+    from app.persistence.stage_models import Decision, RepairRecord
+    from app.research_bridge.comparison_projection import _repair_aliases
+    from app.research_bridge.repair_integrity import verify_if_bound
+    from app.research_bridge.requests import research_root
+    from app.runtime.stages import run_stage
+
+    monkeypatch.setattr(CodeQLScanner, "version", lambda self: "scripted-codeql")
+    first = run_stage(str(create_confirmed_repair(bridge_case)))
+    assert first.status == "completed", first.error
+    next_id = create_confirmed_repair(bridge_case)
+    db = bridge_case[0]
+    with Session(db) as session:
+        current = session.get(StageRun, next_id)
+        if changed_decision:
+            candidate_id = UUID(current.inputs["candidate_ids"][0])
+            decision = session.exec(
+                select(Decision).where(Decision.candidate_id == candidate_id)
+            ).one()
+            decision.reason = "The reviewer provided different remediation requirements"
+            session.add(decision)
+            session.commit()
+    second = run_stage(str(next_id))
+    assert second.status == "completed", second.error
+    assert scanner == ["database", "analyze"]
+    assert len(syntax) == (2 if changed_decision else 1)
+    assert len(repair_model) == (6 if changed_decision else 3)
+    assert second.id != first.id and second.audit_id != first.audit_id
+    assert (
+        second.result["research_receipt"] == first.result["research_receipt"]
+    ) != changed_decision
+    with Session(db) as session:
+        record = session.get(RepairRecord, UUID(second.result["repair_id"]))
+        audit = session.get(AuditRun, second.audit_id)
+        assert record.candidate_ids == second.inputs["candidate_ids"]
+        assert record.status == "checks_passed" and record.accepted_by is None
+        assert verify_if_bound(record, audit)
+        if not changed_decision:
+            aliases = _repair_aliases(
+                session, record, session.get(StageRun, second.id), root=research_root()
+            )
+            assert list(aliases.values()) == second.inputs["candidate_ids"]
+    assert run_stage(str(next_id)).result == second.result
 
 
 def test_native_repair_bridge_preserves_human_decision_and_scope(bridge_case, scanner):

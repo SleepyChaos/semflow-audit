@@ -33,11 +33,14 @@ def freeze_verify(binding, stage, audit, session):
     producer = session.exec(
         select(ResearchBinding).where(ResearchBinding.stage_id == record.stage_id)
     ).one()
-    receipt = inspect(producer.execution_id, root=research_root())
+    receipt_producer = session.get(ResearchBinding, producer.receipt_execution_id)
+    if receipt_producer is None:
+        raise AuditError("科研修复收据绑定丢失", code="integrity_error")
+    receipt = inspect(receipt_producer.execution_id, root=research_root())
     result = receipt.result
     if result is None or result.patch is None or result.patched_source is None:
         raise AuditError("科研修复没有可验证的补丁", code="invalid_contract")
-    snapshot = SourceSnapshot.model_validate(producer.request["source"])
+    snapshot = SourceSnapshot.model_validate(receipt_producer.request["source"])
     binding.entity_map = dict(producer.entity_map)
     source_stage = session.get(StageRun, record.stage_id)
     selection = SimpleNamespace(
@@ -52,7 +55,7 @@ def freeze_verify(binding, stage, audit, session):
         audit,
         session,
         snapshot,
-        producer.request["inputs"]["targets"],
+        receipt_producer.request["inputs"]["targets"],
     )
     values = {
         name: getattr(audit_settings, name)
@@ -62,7 +65,7 @@ def freeze_verify(binding, stage, audit, session):
     values["ARTIFACT_ROOT"] = research_root()
     resources = ToolSettings.model_validate(values)
     reference = EntityRef(
-        execution_id=producer.execution_id,
+        execution_id=receipt_producer.execution_id,
         entity_id=result.repair_id,
         bundle=receipt.manifest,
     )

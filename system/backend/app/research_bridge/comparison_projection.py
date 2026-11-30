@@ -11,7 +11,8 @@ from app.adapters.artifacts import ArtifactStore
 from app.domain.audit import AuditError
 from app.models import get_datetime_utc
 from app.persistence.audit_models import AuditRun
-from app.persistence.stage_models import StageRun
+from app.persistence.stage_models import RepairRecord, StageRun
+from app.research_bridge.models import ResearchBinding
 from app.research_bridge.protocol import verify_receipt
 from app.research_bridge.repair_projection import save_view
 from app.services.context_materials import digest
@@ -24,15 +25,16 @@ def result_view(session, binding, stage, envelope, *, root):
         raise AuditError("前后对比科研清单已变化", code="integrity_error")
     body = read(envelope, root=root)
     refs = validate_spec(binding.request).inputs.suite.target_refs
+    record = session.get(RepairRecord, UUID(stage.inputs["repair_id"]))
+    repair_stage = session.get(StageRun, record.stage_id)
+    aliases = _repair_aliases(session, record, repair_stage, root=root)
     ids = {}
     for reference in refs:
-        mapped = binding.entity_map.get(
-            f"{reference.execution_id}/{reference.entity_id}"
-        )
-        if (
-            mapped is None
-            or uuid5(reference.execution_id, "candidate/" + mapped)
-            != reference.entity_id
+        key = f"{reference.execution_id}/{reference.entity_id}"
+        mapped = binding.entity_map.get(key)
+        if mapped is None or (
+            uuid5(reference.execution_id, "candidate/" + mapped) != reference.entity_id
+            and aliases.get(key) != mapped
         ):
             raise AuditError("比较输入的目标映射已变化", code="identity_mismatch")
         ids[str(reference.entity_id)] = mapped
@@ -41,10 +43,6 @@ def result_view(session, binding, stage, envelope, *, root):
             raise AuditError("前后对比目标映射缺失", code="identity_mismatch")
         case["candidate_ids"] = [ids[i] for i in case["candidate_ids"]]
     suite_stage = session.get(StageRun, UUID(stage.inputs["suite_id"]))
-    from app.persistence.stage_models import RepairRecord
-
-    record = session.get(RepairRecord, UUID(stage.inputs["repair_id"]))
-    repair_stage = session.get(StageRun, record.stage_id)
     # WIRE-RECV:research.result — peer: runtime.repair_verify.verify.
     # AGENT: scientific identity is preserved separately from the legacy view;
     # conversion must never change assertions, technical status or human acceptance.
@@ -66,6 +64,35 @@ def result_view(session, binding, stage, envelope, *, root):
     }
     result["receipt_hash"] = digest(result)
     return result
+
+
+def _repair_aliases(session, record, stage, *, root):
+    producer = session.exec(
+        select(ResearchBinding).where(ResearchBinding.stage_id == record.stage_id)
+    ).one()
+    if producer.receipt_execution_id == producer.execution_id:
+        return {}
+    from semflow_contracts.repair import RepairResult
+    from semflow_research.public.runs import inspect
+
+    from app.research_bridge.repair_cache import cached_targets
+
+    origin = session.get(ResearchBinding, producer.receipt_execution_id)
+    envelope = inspect(producer.receipt_execution_id, root=root, missing_ok=True)
+    if (
+        origin is None
+        or envelope is None
+        or not isinstance(envelope.result, RepairResult)
+        or producer.manifest != envelope.manifest.model_dump(mode="json")
+    ):
+        raise AuditError("比较的原始补丁收据失效", code="integrity_error")
+    envelope = verify_receipt(origin, session.get(AuditRun, stage.audit_id), envelope)
+    targets, aliases = cached_targets(
+        producer, origin, envelope.result, stage.inputs["candidate_ids"], root=root
+    )
+    if targets != record.candidate_ids:
+        raise AuditError("比较的补丁目标发生变化", code="integrity_error")
+    return aliases
 
 
 def project(session, binding, envelope, *, root):
