@@ -45,6 +45,7 @@ def validate_targets(session: Session, audit: AuditRun, kind: str, inputs: dict)
             suite = read_suite(UUID(inputs["verification_suite_id"]), audit.id)[1]
             if not set(map(str, identifiers)).issubset(target_ids(suite)):
                 raise AuditError("测试集没有覆盖所选修复目标")
+        return candidates
     elif kind == "verification_suite":
         from app.services.verification_suites import candidate_scope
 
@@ -58,6 +59,7 @@ def validate_targets(session: Session, audit: AuditRun, kind: str, inputs: dict)
             raise AuditError(str(exc), code="invalid_input") from exc
         if (data["language"], data["purpose"]) != (audit.language, inputs["purpose"]):
             raise AuditError("独立样本集语言或用途不匹配", code="invalid_input")
+    return []
 
 
 def create_stage_run(
@@ -75,6 +77,7 @@ def create_stage_run(
     run = session.exec(
         select(AuditRun).where(AuditRun.id == audit_id).with_for_update()
     ).one()
+    auto_rescan = kind == "repair" and "rescan" not in inputs
     inputs = validate_inputs(kind, inputs)
     continuation_binding = None
     if kind == "scout" and inputs.get("continuation_from_id"):
@@ -109,7 +112,12 @@ def create_stage_run(
     ).first()
     if active:
         raise AuditError("该阶段已有正在执行的任务", code="stage_busy")
-    validate_targets(session, run, kind, inputs)
+    candidates = validate_targets(session, run, kind, inputs)
+    if auto_rescan:
+        # Resolve from owned target records, not from the client display.
+        inputs["rescan"] = any(
+            row.origin != "ai" or bool(row.static_finding_id) for row in candidates
+        )
     if kind == "verification":
         from app.services.repair_comparison import comparison_materials
 

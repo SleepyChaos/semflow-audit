@@ -1,11 +1,13 @@
 """Unmodified RepairPanel rescan request traverses API/worker/native/projection."""
 
 import json
+from uuid import UUID
 
 import pytest
 from app.adapters.artifacts import ArtifactStore
 from app.main import app
-from app.persistence.stage_models import RepairRecord
+from app.persistence.audit_models import AuditRun
+from app.persistence.stage_models import Candidate, RepairRecord, StageRun
 from app.research_bridge.models import ResearchBinding
 from app.research_bridge.requests import research_root
 from app.runtime.stages import run_stage
@@ -15,7 +17,65 @@ from semflow_research.domain.errors import AuditError
 from semflow_research.public.runs import inspect
 from sqlmodel import Session, select
 
-from tests.research_repair_cases import request_from_panel
+from tests.research_repair_cases import create_confirmed_repair, request_from_panel
+
+
+@pytest.mark.parametrize(
+    ("origins", "override", "expected"),
+    [
+        ([("ai", False)], None, False),
+        ([("ai", False), ("ai", False)], None, False),
+        ([("ai", True)], None, True),
+        ([("static", False)], None, True),
+        ([("ai", False), ("static", True)], None, True),
+        ([("ai", False)], True, True),
+        ([("static", True)], False, False),
+    ],
+)
+def test_repair_rescan_default_resolves_from_owned_candidates(
+    bridge_case, scanner, repair_model, syntax, monkeypatch, origins, override, expected
+):
+    previous_id = create_confirmed_repair(bridge_case)
+    db = bridge_case[0]
+    with Session(db) as session:
+        previous = session.get(StageRun, previous_id)
+        previous.status = "completed"
+        audit_id = previous.audit_id
+        finding = session.get(AuditRun, audit_id).findings[0]["id"]
+        original = session.get(Candidate, UUID(previous.inputs["candidate_ids"][0]))
+        targets = []
+        for index, (origin, linked) in enumerate(origins):
+            row = (
+                original
+                if index == 0
+                else Candidate(**original.model_dump(exclude={"id", "created_at"}))
+            )
+            row.origin = origin
+            row.static_finding_id = finding if linked else None
+            row.identity_key = f"config:{index}"
+            targets.append(str(row.id))
+            session.add(row)
+        session.commit()
+    monkeypatch.setattr("app.jobs.stages.execute_stage.delay", lambda *_: None)
+    inputs = {"candidate_ids": targets}
+    if override is not None:
+        inputs["rescan"] = override
+    with TestClient(app) as client:
+        response = client.post(f"/api/v1/audits/{audit_id}/repair", json=inputs)
+        assert response.status_code == 201, response.text
+        stage = response.json()
+    assert stage["inputs"]["rescan"] is expected
+    if origins == [("ai", False)] and override is None:
+        scan_calls_before = scanner.copy()
+        assert len(scan_calls_before) == 2
+        completed = run_stage(stage["id"])
+        assert completed.status == "completed", completed.error
+        assert completed.result["status"] == "checks_passed"
+        assert scanner == scan_calls_before
+        with Session(db) as session:
+            record = session.get(RepairRecord, UUID(completed.result["repair_id"]))
+            assert record.validation["syntax"]["status"] == "passed"
+            assert record.validation["rescan"]["status"] == "not_run"
 
 
 @pytest.mark.parametrize(

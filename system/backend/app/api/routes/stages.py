@@ -126,7 +126,11 @@ def repair(
     audit_id: UUID, body: RepairRequest, session: SessionDep, workspace: LocalWorkspace
 ):
     return create_stage(
-        audit_id, "repair", body.model_dump(mode="json"), session, workspace
+        audit_id,
+        "repair",
+        body.model_dump(mode="json", exclude_unset=True),
+        session,
+        workspace,
     )
 
 

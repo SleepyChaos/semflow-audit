@@ -45,7 +45,13 @@ class RepairRequest(StrictModel):
     # 30 explicit files; omitting this new field must not impose a one-file method.
     max_changed_files: int = Field(default=30, ge=1, le=30)
     validation_profile: Literal["syntax", "python_pytest", "javascript_test"] = "syntax"
-    rescan: bool = True
+    # Peer: RepairPanel omits this field; stage_lifecycle freezes the resolved
+    # boolean before research_bridge.repair_requests receives it.
+    # AGENT: explicit overrides and historical frozen booleans take precedence.
+    rescan: bool = Field(
+        default=True,
+        description="When omitted, skip the automatic rescan only if every confirmed target is AI-originated and has no linked CodeQL finding.",
+    )
     verification_suite_id: UUID | None = None
 
 
