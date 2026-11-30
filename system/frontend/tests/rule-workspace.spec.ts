@@ -16,7 +16,16 @@ const rule = {
   status: "draft",
   fixtures_approved: false,
   fixtures: {},
-  validation: { compile: "passed" },
+  validation: {
+    compile: "passed",
+    development: { status: "passed" },
+    project_replay: {
+      status: "candidate_match_needs_confirmation",
+      findings: [],
+      matched_ids: [],
+      baseline_matching_ids: [],
+    },
+  },
   retrieval: [],
 }
 test("生成条件与缺少材料均直接说明", async ({ page }) => {
@@ -49,13 +58,14 @@ test("生成条件与缺少材料均直接说明", async ({ page }) => {
 test("未通过验收不能发布；发布规则可用于新审计", async ({ page }) => {
   await mockAuditApi(page, { "/rules/": [rule] })
   await page.goto("/rules")
+  await expect(page.getByText("独立测试", { exact: true })).toBeHidden()
+  await page.getByText("测试详情", { exact: true }).click()
   await expect(
     page
       .locator(".rule-validation-grid > div")
       .filter({ hasText: "独立测试" })
       .getByText("未运行"),
   ).toBeVisible()
-  await expect(page.getByText("尚不可发布", { exact: true })).toBeVisible()
   await expect(page.getByRole("button", { name: "发布此版本" })).toHaveCount(0)
   await page.unroute("**/api/v1/**")
   await mockAuditApi(page, { "/rules/": [{ ...rule, status: "published" }] })
@@ -63,7 +73,7 @@ test("未通过验收不能发布；发布规则可用于新审计", async ({ pa
   await page.getByRole("link", { name: "用于新审计" }).click()
   await expect(page).toHaveURL(/audits\/new\?ruleId=rule-1/)
 })
-test("规则审计页点击下一步后展示草稿，不要求人工验收", async ({ page }) => {
+test("规则审计页显示生成、测试和草稿入库三步", async ({ page }) => {
   const stages: unknown[] = []
   const rules: unknown[] = []
   await mockAuditApi(page, {
@@ -90,18 +100,58 @@ test("规则审计页点击下一步后展示草稿，不要求人工验收", as
     await route.fulfill({ status: 201, json: stage })
   })
   await page.goto("/audits/task-1?stage=rules")
-  await page.getByRole("button", { name: "下一步" }).click()
+  await page.getByRole("button", { name: "生成规则", exact: true }).click()
   const workflow = page.getByRole("list", { name: "规则生成流程" })
-  await expect(workflow.getByRole("listitem")).toHaveCount(2)
-  await expect(workflow.getByRole("listitem").nth(1)).toContainText(
-    "查询和检查结果已保存",
-  )
+  const steps = workflow.getByRole("listitem")
+  await expect(steps).toHaveCount(3)
+  await expect(steps.nth(0)).toContainText("生成规则")
+  await expect(steps.nth(1)).toContainText("编译与样例检查通过")
+  await expect(steps.nth(2)).toContainText("已保存至规则库")
+  await expect(workflow.locator('[data-status="done"]')).toHaveCount(3)
+  await expect(page.getByRole("button", { name: "查看规则" })).toBeVisible()
+  await expect(page.getByText("项目回归", { exact: true })).toBeHidden()
+  await page.getByText("测试详情", { exact: true }).click()
+  await expect(page.getByText("匹配到候选，待确认是否为同一漏洞")).toBeVisible()
+  await expect(page.getByText("独立测试", { exact: true })).toBeVisible()
+  await page.getByText("查询与模型模块", { exact: true }).click()
   await expect(page.getByText(rule.query, { exact: true })).toBeVisible()
   await expect(page.getByRole("button", { name: "下载当前查询" })).toBeVisible()
   await expect(page.getByLabel("样本确认理由")).toHaveCount(0)
   await expect(page.getByLabel("对应目标根因的结果")).toHaveCount(0)
   await expect(page.getByLabel("独立规则测试集")).toHaveCount(0)
   await expect(page.getByRole("button", { name: "发布此版本" })).toHaveCount(0)
+  await page.getByRole("link", { name: "在规则库查看" }).click()
+  await expect(page).toHaveURL(/rules\?ruleId=rule-1/)
+  await expect(page.getByRole("heading", { name: rule.title })).toBeVisible()
+})
+test("未通过的检查与已保存记录分别显示", async ({ page }) => {
+  await mockAuditApi(page, {
+    "/rules/": [
+      {
+        ...rule,
+        validation: { ...rule.validation, development: { status: "failed" } },
+      },
+    ],
+    "/audits/task-1/stages": [
+      {
+        id: rule.stage_id,
+        kind: "rule",
+        status: "completed",
+        phase: "rule_validation_ready",
+        created_at: "2026-10-11T08:00:00Z",
+        inputs: { candidate_id: candidate.id },
+      },
+    ],
+    "/audits/task-1/candidates": [{ ...candidate, status: "confirmed" }],
+  })
+  await page.goto("/audits/task-1?stage=rules")
+  const steps = page
+    .getByRole("list", { name: "规则生成流程" })
+    .getByRole("listitem")
+  await expect(steps.nth(1)).toHaveAttribute("data-status", "attention")
+  await expect(steps.nth(2)).toContainText("已保存至规则库")
+  await page.getByText("测试详情", { exact: true }).click()
+  await expect(page.getByText("未通过", { exact: true })).toBeVisible()
 })
 test("草稿只有执行等待确认时才显示样本批准", async ({ page }) => {
   await mockAuditApi(page, {

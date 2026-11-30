@@ -55,7 +55,11 @@ export function RuleGenerationForm({
         }
         onClick={onView ?? (() => start.mutate())}
       >
-        {busy || start.isPending ? "正在处理…" : "下一步"}
+        {busy || start.isPending
+          ? "正在处理…"
+          : onView
+            ? "查看规则"
+            : "生成规则"}
       </Button>
       {start.error && <p role="alert">{start.error.message}</p>}
     </>

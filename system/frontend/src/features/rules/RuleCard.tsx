@@ -41,8 +41,21 @@ export function RuleCard({
         )[rule.purpose] ?? rule.purpose}{" "}
         · 版本 {rule.id.slice(0, 8)}
       </p>
-      <RuleValidationSummary rule={rule} showApproval={!embedded} />
-      {(embedded || publicationStage) && <RuleDownload ruleId={rule.id} />}
+      {(embedded || publicationStage) && (
+        <div className="stage-row">
+          <RuleDownload ruleId={rule.id} />
+          {embedded && (
+            <Link
+              className="text-action"
+              to="/rules"
+              search={{ ruleId: rule.id }}
+            >
+              在规则库查看 →
+            </Link>
+          )}
+        </div>
+      )}
+      <RuleValidationSummary rule={rule} />
       {!embedded && (
         <div className="stage-row">
           <Link
@@ -64,7 +77,7 @@ export function RuleCard({
           )}
         </div>
       )}
-      <details open={embedded || undefined}>
+      <details>
         <summary>查询与模型模块</summary>
         <pre className="source-code">{rule.query}</pre>
         {Object.entries(rule.modules).map(([name, content]) => (
@@ -85,22 +98,6 @@ export function RuleCard({
           </article>
         ))}
       </details>
-      <details>
-        <summary>正反例与预期位置（需要核实覆盖与语义）</summary>
-        <pre className="source-code">
-          {JSON.stringify(rule.fixtures, null, 2)}
-        </pre>
-      </details>
-      <p>
-        独立测试集：{rule.holdout_id ?? "未选择"}
-        。自生成样本通过与独立验收分别记录。
-      </p>
-      <details>
-        <summary>规则验收与覆盖分析</summary>
-        <pre className="source-code">
-          {JSON.stringify(rule.validation, null, 2)}
-        </pre>
-      </details>
       {!embedded && !publicationStage && (
         <div className="stage-row">
           <RuleActions rule={rule} awaiting={awaiting} />
@@ -109,7 +106,6 @@ export function RuleCard({
       {publicationStage && (
         <RulePublicationForm rule={rule} sourceStage={publicationStage} />
       )}
-      <p>样本通过不代表真实项目准确率；新扫描需显式选择发布版本。</p>
     </article>
   )
 }

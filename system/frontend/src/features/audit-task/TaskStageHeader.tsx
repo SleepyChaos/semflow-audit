@@ -203,18 +203,11 @@ export function TaskStageHeader({
         detail: "等待已保存的规则与验收结果。",
       }
     const current = newest(stages, ["rule"])
-    const rows = (rules.data ?? []).filter((r) => r.audit_id === run.id)
-    const published = rows.filter((r) => r.status === "published").length
     return {
-      title:
-        current && activeStatus(current.status)
-          ? labelPhase(current.phase)
-          : current?.status === "failed"
-            ? "本次规则执行失败"
-            : rows.length
-              ? "规则产物已保存"
-              : "尚未生成审计规则",
-      detail: `本任务 ${rows.length} 个规则版本 · ${published} 个已发布。`,
+      title: "规则生成进度",
+      detail: current
+        ? "显示本任务最近一次规则生成。"
+        : "从已确认的漏洞生成检测规则。",
     }
   }
   const summary =

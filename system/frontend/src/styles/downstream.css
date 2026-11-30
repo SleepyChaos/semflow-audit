@@ -18,6 +18,9 @@
   .workflow-steps:has(> li:nth-child(2):last-child) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .workflow-steps:has(> li:nth-child(3):last-child) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 .workflow-steps li {
   display: flex;
@@ -264,6 +267,7 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
+  margin-top: 12px;
 }
 .rule-validation-grid > div {
   display: grid;

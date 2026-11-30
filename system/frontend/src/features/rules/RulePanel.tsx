@@ -90,6 +90,9 @@ export function RulePanel({
       typeof failure === "object" &&
       "code" in failure &&
       failure.code === "materials_missing")
+  const executionStopped = ["failed", "cancelled", "interrupted"].includes(
+    latestStage?.status ?? "",
+  )
   const ruleStage = rule?.stage_id
   useEffect(() => {
     if (requestedStage && ruleStage === requestedStage) {
@@ -104,7 +107,7 @@ export function RulePanel({
       >
         <div>
           <h3>RAG 规则生成</h3>
-          <p>选择已确认的漏洞，点击下一步获取查询、RAG 引用和自动检查结果。</p>
+          <p>选择已确认的漏洞生成规则，系统会自动测试并保存草稿。</p>
         </div>
         <div className="stage-row">
           <RuleGenerationForm
@@ -115,7 +118,7 @@ export function RulePanel({
             busy={busy}
             onStarted={setRequestedStage}
             onView={
-              rule && latestStage?.status !== "failed"
+              rule && !executionStopped
                 ? () => resultHeading.current?.focus()
                 : undefined
             }
@@ -249,10 +252,7 @@ export function RulePanel({
                 <h4>该漏洞尚未生成检测规则</h4>
                 <p>
                   {current?.review?.reason ??
-                    "在左侧选择目标后，点击上方的下一步。"}
-                </p>
-                <p>
-                  生成后在这里查看查询代码、RAG 引用、正反例和项目验收结果。
+                    "在左侧选择目标，然后点击「生成规则」。"}
                 </p>
               </div>
             )}
