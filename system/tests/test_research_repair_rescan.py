@@ -90,3 +90,20 @@ def test_panel_rescan_keeps_actual_baseline_and_separate_technical_outcomes(
     count = len(repair_model)
     assert run_stage(str(stage_id)).status == "completed"
     assert len(repair_model) == count
+    if mode in {"unlinked", "remaining", "tool_failed"}:
+        from app.adapters.codeql.scanner import CodeQLScanner as PlatformScanner
+
+        monkeypatch.setattr(PlatformScanner, "version", lambda _: "scripted-codeql")
+        repeat_id, repeat_audit = request_from_panel(
+            bridge_case, monkeypatch, link_static=mode != "unlinked"
+        )
+        repeat = run_stage(str(repeat_id))
+        assert repeat.status == "completed", repeat.error
+        assert (
+            repeat.result["research_receipt"] == stage.result["research_receipt"]
+        ) == (mode == "unlinked")
+        assert (len(repair_model) == count) == (mode == "unlinked")
+        with TestClient(app) as client:
+            records = client.get(f"/api/v1/audits/{repeat_audit}/repairs").json()
+            assert records[0]["validation"]["rescan"]["status"] == expected
+            assert records[0]["acceptance_ready"] is False

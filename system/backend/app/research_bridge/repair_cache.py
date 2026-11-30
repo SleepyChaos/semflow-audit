@@ -16,6 +16,7 @@ from app.research_bridge.stage_cache import (
 )
 
 logger = logging.getLogger(__name__)
+STATIC_CHECK_KINDS = {"syntax", "patch_application", "semantic_consistency", "rescan"}
 
 
 def _static_checks(spec):
@@ -77,6 +78,38 @@ def cached_targets(binding, origin, result, requested, *, root):
     return targets, mapping
 
 
+def _reusable_result(result, *, root):
+    if (
+        not isinstance(result, RepairResult)
+        or result.patch is None
+        or result.patched_source is None
+        or any(check.kind not in STATIC_CHECK_KINDS for check in result.checks)
+        or not any(
+            check.kind == "syntax" and check.status == "passed"
+            for check in result.checks
+        )
+    ):
+        return False
+    view = read_projection(result, root=root)
+    if result.outcome == "checks_passed":
+        return True
+    pending = {
+        (check.kind, check.status)
+        for check in result.checks
+        if check.status != "passed"
+    }
+    rescan = view.checks.get("rescan", {})
+    # An unlinked target can yield a valid patch while the baseline cannot
+    # establish remediation. Keep the original inconclusive check in the view.
+    return (
+        result.outcome == "needs_review"
+        and pending == {("rescan", "inconclusive")}
+        and rescan.get("status") == "needs_review"
+        and rescan.get("remaining_target_rules") == []
+        and rescan.get("new_rule_alerts") == []
+    )
+
+
 def reuse_repair(session, binding, stage, audit, spec, *, root):
     if (
         stage.status != "running"
@@ -99,22 +132,9 @@ def reuse_repair(session, binding, stage, audit, spec, *, root):
                 or result.execution_status != "completed"
                 or result.failure is not None
                 or result.manifest.model_dump(mode="json") != origin.manifest
-                or not isinstance(result.result, RepairResult)
-                or result.result.outcome != "checks_passed"
-                or "syntax" not in {check.kind for check in result.result.checks}
-                or any(
-                    check.kind
-                    not in {
-                        "syntax",
-                        "patch_application",
-                        "semantic_consistency",
-                        "rescan",
-                    }
-                    for check in result.result.checks
-                )
+                or not _reusable_result(result.result, root=root)
             ):
                 continue
-            read_projection(result.result, root=root)
         except CACHE_MISS as exc:
             logger.info(
                 "Repair cache entry %s unavailable (%s)",
