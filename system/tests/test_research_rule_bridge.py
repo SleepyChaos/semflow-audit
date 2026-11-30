@@ -23,10 +23,11 @@ def test_python_credential_target_freezes_separate_anchor_prompt():
     identifier, version, content = _rule_prompt(
         prompt, language="python", candidates=[credential]
     )
-    assert (identifier, version) == ("rule/python-credential-anchors", "1")
+    assert (identifier, version) == ("rule/python-credential-anchors", "2")
     assert content.startswith("base instruction")
     assert "pairedIdentifier" in content
-    assert "same lexical scope" in content
+    assert "same-scope" in content
+    assert '"expected":[{"file":"config.py","line":1}]' in content
     assert _rule_prompt(prompt, language="javascript", candidates=[credential]) == (
         "rule",
         "8",

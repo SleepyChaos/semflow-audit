@@ -30,11 +30,11 @@ def _rule_prompt(prompt, *, language, candidates):
         profile = (
             Path(__file__).resolve().parents[1]
             / "prompts"
-            / "rule.python-credential-anchors.v1.txt"
+            / "rule.python-credential-anchors.v2.txt"
         )
         return (
             "rule/python-credential-anchors",
-            "1",
+            "2",
             content + "\n" + profile.read_text(),
         )
     return "rule", prompt["version"], content
