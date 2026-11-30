@@ -50,7 +50,13 @@ export function RepairPanel({
     queryKey: ["repairs", run.id],
     queryFn: () => getRepairs(run.id),
     refetchInterval: (query) =>
-      busy || query.state.data?.some((row) => row.localization_pending)
+      busy ||
+      query.state.data?.some(
+        (row) =>
+          row.localization_pending ||
+          row.comparison?.status === "queued" ||
+          row.comparison?.status === "running",
+      )
         ? 2500
         : false,
   })

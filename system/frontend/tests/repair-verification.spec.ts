@@ -64,6 +64,43 @@ const suite = {
   },
 }
 
+test("修复任务结束后继续读取仍在运行的前后对比", async ({ page }) => {
+  let finished = false
+  await mockAuditApi(page, {
+    "/audits/task-1/candidates": [{ ...candidate, status: "confirmed" }],
+    "/audits/task-1/stages": [
+      {
+        id: comparison.stage_id,
+        kind: "verification",
+        status: "completed",
+        phase: "verification_ready",
+        inputs: { repair_id: record.id },
+        result: {},
+        created_at: "2026-11-30T06:00:00Z",
+      },
+    ],
+  })
+  await page.route("**/audits/task-1/repairs", (route) =>
+    route.fulfill({
+      json: [
+        finished
+          ? record
+          : {
+              ...record,
+              acceptance_ready: false,
+              comparison: { status: "running", stage_id: comparison.stage_id },
+            },
+      ],
+    }),
+  )
+  await page.goto("/audits/task-1?stage=repair")
+  await expect(page.getByText("正在运行前后对比", { exact: true })).toBeVisible()
+  finished = true
+  await expect(
+    page.getByText("所列测试前后对比通过，待审阅", { exact: true }),
+  ).toBeVisible()
+})
+
 test("按当前测试证据接受，并显示中文前后对比", async ({ page }) => {
   await mockAuditApi(page, {
     "/audits/task-1/repairs": [record],
