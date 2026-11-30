@@ -45,6 +45,43 @@ OPS = {
         "const ignored = 0;\n",
     ),
 }
+CREDENTIAL_HOLDOUT_ID = "python-hardcoded_credentials-vulnerability_detector-v1"
+
+
+def credential_dataset():
+    # Static-only evaluator inputs, independent of the model's development examples.
+    fixtures = {
+        "positive": {
+            "files": {
+                "service_settings.py": 'SERVICE_TOKEN = "fixture-only-value"\n',
+                "worker_settings.py": 'WORKER_SECRET = "synthetic-example"\n',
+            },
+            "expected": [
+                {"file": "service_settings.py", "line": 1},
+                {"file": "worker_settings.py", "line": 1},
+            ],
+        },
+        "negative": {
+            "files": {
+                "runtime_settings.py": (
+                    'from os import environ\nWORKER_SECRET = environ["WORKER_SECRET"]\n'
+                ),
+                "display_settings.py": 'SERVICE_LABEL = "example background worker"\n',
+            },
+            "expected": [],
+        },
+    }
+    return {
+        "id": CREDENTIAL_HOLDOUT_ID,
+        "language": "python",
+        "purpose": "vulnerability_detector",
+        "operation": "hardcoded_credentials",
+        "fixtures": fixtures,
+        "meaning": "Independent static checks for Python credential literals and runtime configuration",
+        "hash": hashlib.sha256(
+            json.dumps(fixtures, sort_keys=True).encode()
+        ).hexdigest(),
+    }
 
 
 def source(language, body):
@@ -56,6 +93,8 @@ def source(language, body):
 
 
 def dataset(identifier: str) -> dict:
+    if identifier == CREDENTIAL_HOLDOUT_ID:
+        return credential_dataset()
     registry = {}
     for (language, operation), (vulnerable, safe_sink, no_sink) in OPS.items():
         extension = "py" if language == "python" else "js"
@@ -113,7 +152,7 @@ def dataset(identifier: str) -> dict:
 
 
 def catalog():
-    return [
+    old = [
         {
             k: v
             for k, v in dataset(f"{language}-{operation}-{purpose}-v1").items()
@@ -122,6 +161,7 @@ def catalog():
         for language, operation in OPS
         for purpose in ("review_anchor", "vulnerability_detector")
     ]
+    return [*old, {k: v for k, v in credential_dataset().items() if k != "fixtures"}]
 
 
 def validation_fingerprint(rule) -> str:

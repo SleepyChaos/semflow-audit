@@ -4,14 +4,13 @@ import shutil
 from uuid import uuid4
 
 import pytest
+from research.tests.rule_cases import install_substitutes, rule_spec
 from semflow_contracts.errors import ResearchError
 from semflow_contracts.evidence import ActorRef
 from semflow_contracts.runs import validate_spec
 from semflow_research.public.actions import decision_command
 from semflow_research.public.rule_validation import assemble
 from semflow_research.public.runs import execute, inspect
-
-from research.tests.rule_cases import install_substitutes, rule_spec
 
 
 def pending(case, settings, monkeypatch, *, holdout):
@@ -130,3 +129,16 @@ def test_separate_validation_refuses_rejected_decision(
     )
     with pytest.raises(ResearchError, match="explicit approved"):
         assemble(command, root=research_case.ledger.root)
+
+
+def test_static_credential_holdout_exposes_only_frozen_metadata():
+    from semflow_research.public.holdouts import catalog, select
+    from semflow_research.rules.rule_holdouts import CREDENTIAL_HOLDOUT_ID, dataset
+
+    received = next(row for row in catalog() if row["id"] == CREDENTIAL_HOLDOUT_ID)
+    holdout = dataset(CREDENTIAL_HOLDOUT_ID)
+    assert received["operation"] == "hardcoded_credentials"
+    assert "fixtures" not in received
+    assert select(CREDENTIAL_HOLDOUT_ID).digest == holdout["hash"]
+    assert len(holdout["fixtures"]["positive"]["expected"]) == 2
+    assert holdout["fixtures"]["negative"]["expected"] == []
