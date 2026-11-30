@@ -33,7 +33,6 @@ def test_existing_web_suite_rescan_followup_and_human_acceptance(
 ):
     if engine == "openhands":
         from app.core.audit_config import audit_settings
-
         from research.tests.openhands_process_cases import resources
 
         configured = resources(tmp_path, audit_settings, monkeypatch)
@@ -164,16 +163,29 @@ def test_existing_web_suite_rescan_followup_and_human_acceptance(
     assert verified.status == "completed", (verified.error, verified.result)
     assert verified.result["status"] == "passed"
     assert verified.usage["calls"] == 0
+    calls_after_verification = len(suite_runner)
     with TestClient(app) as client:
+        response = client.post(
+            f"/api/v1/repairs/{record_id}/verify",
+            json={"suite_id": str(suite_id)},
+        )
+        assert response.status_code == 201, response.text
+        reused_id = response.json()["id"]
+        assert reused_id != str(compare_id)
+        reused = run_stage(reused_id)
+        assert reused.status == "completed", (reused.error, reused.result)
+        assert reused.result == verified.result
+        assert len(suite_runner) == calls_after_verification
         rows = client.get(f"/api/v1/audits/{audit_id}/repairs").json()
         assert rows[0]["comparison"]["status"] == "passed", rows
+        assert rows[0]["comparison"]["stage_id"] == reused_id
         assert rows[0]["acceptance_ready"] is True, rows
         assert rows[0]["status"] != "accepted"
         response = client.post(
             f"/api/v1/repairs/{record_id}/accept",
             json={
                 "test_reviewed": False,
-                "comparison_stage_id": str(compare_id),
+                "comparison_stage_id": reused_id,
                 "reason": "Reviewed tests and patch against the intended input policy",
             },
         )
@@ -182,7 +194,7 @@ def test_existing_web_suite_rescan_followup_and_human_acceptance(
             f"/api/v1/repairs/{record_id}/accept",
             json={
                 "test_reviewed": True,
-                "comparison_stage_id": str(compare_id),
+                "comparison_stage_id": reused_id,
                 "reason": "Reviewed tests and patch against the intended input policy",
             },
         )

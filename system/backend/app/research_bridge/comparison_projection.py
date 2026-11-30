@@ -17,10 +17,7 @@ from app.research_bridge.repair_projection import save_view
 from app.services.context_materials import digest
 
 
-def project(session, binding, envelope, *, root):
-    stage = session.exec(
-        select(StageRun).where(StageRun.id == binding.stage_id).with_for_update()
-    ).one()
+def result_view(session, binding, stage, envelope, *, root):
     envelope = verify_receipt(binding, session.get(AuditRun, stage.audit_id), envelope)
     manifest = envelope.manifest.model_dump(mode="json")
     if binding.manifest is not None and binding.manifest != manifest:
@@ -68,6 +65,14 @@ def project(session, binding, envelope, *, root):
         "human_test_review_required": True,
     }
     result["receipt_hash"] = digest(result)
+    return result
+
+
+def project(session, binding, envelope, *, root):
+    stage = session.exec(
+        select(StageRun).where(StageRun.id == binding.stage_id).with_for_update()
+    ).one()
+    result = result_view(session, binding, stage, envelope, root=root)
     save_view(
         ArtifactStore().directory(str(stage.id)) / "comparison.json",
         canonical_bytes(result),
@@ -77,7 +82,7 @@ def project(session, binding, envelope, *, root):
             stage.status = envelope.execution_status
         stage.result, stage.usage = result, envelope.usage.model_dump(mode="json")
         stage.phase, stage.updated_at = "verification_ready", get_datetime_utc()
-        binding.manifest = manifest
+        binding.manifest = result["research_receipt"]["manifest"]
         session.add(stage)
         session.add(binding)
         session.commit()

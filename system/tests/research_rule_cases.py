@@ -11,13 +11,15 @@ from app.persistence.audit_models import AuditRun
 from app.persistence.knowledge_models import KnowledgeChunk, RuleVersion
 from app.persistence.stage_models import StageRun
 from fastapi.testclient import TestClient
+from research.tests.rule_cases import QUERY, install_substitutes
 from sqlmodel import Session
 
-from research.tests.rule_cases import QUERY, install_substitutes
 from tests.research_repair_cases import create_confirmed_repair
 
 
-def setup_rule(case, monkeypatch, *, with_holdout=False, missing_corpus=False):
+def setup_rule(
+    case, monkeypatch, *, with_holdout=False, missing_corpus=False, draft_only=False
+):
     phases = []
     install_substitutes(monkeypatch, phases)
     monkeypatch.setattr(audit_settings, "EMBEDDING_MODEL", "")
@@ -115,6 +117,7 @@ def setup_rule(case, monkeypatch, *, with_holdout=False, missing_corpus=False):
                 "purpose": "vulnerability_detector",
                 "strategy": "auto",
                 "source_paths": [],
+                **({"draft_only": True} if draft_only else {}),
                 "requirement": "Detect direct eval calls linked to the confirmed source evidence",
                 "holdout_id": "python-eval-vulnerability_detector-v1"
                 if with_holdout

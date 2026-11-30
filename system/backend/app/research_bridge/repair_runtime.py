@@ -69,6 +69,18 @@ def execute_bound(stage_id, *, model=None):
         != hashlib.sha256((ROOT / "system/uv.lock").read_bytes()).hexdigest()
     ):
         raise AuditError("科研依赖锁已变化，请创建新执行", code="integrity_error")
+    if spec.operation == "verify":
+        from app.research_bridge.comparison_cache import reuse_comparison
+
+        with Session(engine) as session:
+            stage = session.exec(
+                select(StageRun)
+                .where(StageRun.id == UUID(str(stage_id)))
+                .with_for_update()
+            ).one()
+            reused = reuse_comparison(session, stage, spec, root=research_root())
+            if reused is not None:
+                return reused
     resources = resources.model_copy(update={"AI_API_KEY": audit_settings.AI_API_KEY})
 
     def active(_execution_id):

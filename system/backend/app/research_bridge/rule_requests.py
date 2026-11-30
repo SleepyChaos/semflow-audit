@@ -163,7 +163,12 @@ def freeze_rule(binding, stage, audit, session):
                     "query_pack": toolchain.model_dump(mode="json"),
                     "static_baseline": baseline_payload["static_baseline"],
                 },
-                "acceptance": {"fixture_validation": True, "holdout": holdout},
+                # WIRE-SEND: RuleRequest.draft_only -> graphs.rules.save_rule.
+                # AGENT: draft-only still runs the same development checks.
+                "acceptance": {
+                    "fixture_validation": not stage.inputs.get("draft_only", False),
+                    "holdout": holdout,
+                },
             },
         }
     )

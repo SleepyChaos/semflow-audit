@@ -1,7 +1,7 @@
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class StrictModel(BaseModel):
@@ -67,6 +67,16 @@ class RuleRequest(StrictModel):
     candidate_id: UUID | None = None
     source_paths: list[str] = Field(default_factory=list, max_length=20)
     strategy: Literal["auto", "model", "extend", "new_query"] = "auto"
+    # WIRE-RECV: RuleGenerationForm / rule_requests.freeze_rule.
+    # AGENT: true ends after development checks and saves an unpublished
+    # artifact. Absent/false preserves the original approval workflow.
+    draft_only: bool = False
+
+    @model_validator(mode="after")
+    def draft_has_no_release_holdout(self):
+        if self.draft_only and self.holdout_id is not None:
+            raise ValueError("草稿生成不接受发布用独立验收集")
+        return self
 
 
 class FixtureApproval(StrictModel):

@@ -28,6 +28,25 @@ def test_rule_retrieval_failure_remains_failed_without_legacy_fallback(
         )
 
 
+def test_web_draft_only_finishes_after_automatic_development_checks(
+    bridge_case, scanner, monkeypatch
+):
+    stage_id, phases, _ = setup_rule(bridge_case, monkeypatch, draft_only=True)
+    stage = run_stage(stage_id)
+    assert stage.status == "completed", (stage.error, stage.result)
+    assert phases == [
+        "inspect_semantics",
+        "generate_rule",
+        "fixture_validation",
+        "project_replay",
+    ]
+    with TestClient(app) as client:
+        rule = client.get(f"/api/v1/rules/{stage.result['rule_id']}").json()
+        assert rule["status"] == "draft" and rule["fixtures_approved"] is False
+        assert client.get(f"/api/v1/rules/{rule['id']}/query").status_code == 200
+        assert client.post(f"/api/v1/rules/{rule['id']}/publish").status_code == 409
+
+
 @pytest.mark.parametrize("with_holdout", [False, True])
 def test_rule_web_generation_approval_replay_and_publication(
     bridge_case, scanner, monkeypatch, with_holdout
