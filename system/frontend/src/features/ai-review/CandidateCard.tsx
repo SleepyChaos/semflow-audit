@@ -22,6 +22,10 @@ export function CandidateCard({
   )
   const cache = useQueryClient()
   const verdict = reviewVerdict(candidate)
+  const aiConfirmed =
+    candidate.classification?.source === "ai" &&
+    candidate.classification.status === "confirmed"
+  const adoptAiConclusion = aiConfirmed && status === "confirmed"
   const mutation = useMutation({
     mutationFn: () => classifyCandidate(candidate.id, status),
     onSuccess: async () => {
@@ -31,7 +35,9 @@ export function CandidateCard({
         }),
         cache.invalidateQueries({ queryKey: ["report", candidate.audit_id] }),
       ])
-      toast.success("评价分类已更新")
+      toast.success(
+        status === "confirmed" ? "已记录人工确认" : "评价分类已更新",
+      )
     },
   })
   return (
@@ -70,18 +76,24 @@ export function CandidateCard({
           disabled={
             busy ||
             mutation.isPending ||
-            status === candidate.classification?.status
+            (status === candidate.classification?.status && !adoptAiConclusion)
           }
           onClick={() => mutation.mutate()}
         >
-          {mutation.isPending ? "正在保存…" : "保存分类"}
+          {mutation.isPending
+            ? "正在保存…"
+            : adoptAiConclusion
+              ? "人工确认"
+              : "保存分类"}
         </Button>
         {mutation.error ? (
           <p role="alert">调整失败：{mutation.error.message}</p>
         ) : null}
       </div>
       <p className="page-note">
-        默认采用 AI 复核分类，你只需在判断不符时调整分类。
+        {aiConfirmed
+          ? "核对证据后可直接人工确认，再进入代码修复。"
+          : "默认采用 AI 复核分类，你可以根据证据调整分类。"}
       </p>
       <CandidateReviewSummary candidate={candidate} />
       <CandidateEvidence candidate={candidate} busy={busy} />

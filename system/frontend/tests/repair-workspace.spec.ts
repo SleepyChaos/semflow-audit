@@ -14,6 +14,59 @@ test("仅待确认候选可导出报告，但必须先确认再修复", async ({
   ).toBeDisabled()
   await expect(page.getByRole("heading", { name: "暂无可修复的真实漏洞" })).toBeVisible()
 })
+test("AI 判定真实后可直接人工确认并提交修复", async ({ page }) => {
+  let humanConfirmed = false
+  await mockAuditApi(page)
+  await page.route("**/api/v1/audits/task-1/candidates", (route) =>
+    route.fulfill({
+      json: [
+        {
+          ...candidate,
+          status: humanConfirmed ? "confirmed" : "pending",
+          classification: {
+            status: "confirmed",
+            source: humanConfirmed ? "human" : "ai",
+          },
+        },
+      ],
+    }),
+  )
+  await page.route(
+    "**/api/v1/candidates/candidate-1/classification",
+    (route) => {
+      expect(route.request().postDataJSON()).toEqual({ status: "confirmed" })
+      humanConfirmed = true
+      return route.fulfill({ status: 201, json: { status: "confirmed" } })
+    },
+  )
+  await page.goto("/audits/task-1?stage=repair")
+  const start = page.getByRole("button", {
+    name: /^生成修复补丁(?:（\d+ 项）)?$/,
+  })
+  const target = page.getByRole("checkbox", {
+    name: `选择修复：${candidate.title}`,
+  })
+  await expect(start).toBeDisabled()
+  await expect(target).toHaveCount(0)
+  await page.getByRole("link", { name: "AI 复审中人工确认" }).click()
+  await expect(page.getByLabel("调整评价分类")).toHaveValue("confirmed")
+  await page.getByRole("button", { name: "人工确认", exact: true }).click()
+  await expect(
+    page.getByText("人工调整 · 确认真实", { exact: true }),
+  ).toBeVisible()
+  await expect(page.getByRole("button", { name: "保存分类" })).toBeDisabled()
+
+  await page.getByRole("link", { name: "代码修复", exact: true }).click()
+  await expect(target).toBeChecked()
+  const sent = page.waitForRequest(
+    (r) => r.url().endsWith("/task-1/repair") && r.method() === "POST",
+  )
+  await start.click()
+  expect((await sent).postDataJSON()).toMatchObject({
+    candidate_ids: [candidate.id],
+    validation_profile: "syntax",
+  })
+})
 test("唯一确认候选自动选中，允许取消并发送隔离验证选项", async ({ page }) => {
   await mockAuditApi(page, {
     "/audits/task-1/candidates": [{ ...candidate, status: "confirmed" }],

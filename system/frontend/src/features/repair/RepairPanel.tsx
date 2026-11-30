@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { Link } from "@tanstack/react-router"
 import { ArrowRight } from "lucide-react"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
@@ -20,8 +21,8 @@ import { StageHistory } from "@/features/stages/StageHistory"
 import { RepairActions } from "./RepairActions"
 import { RepairCard } from "./RepairCard"
 import { RepairProgressBadges, RepairTargets } from "./RepairTargets"
-import { VerificationSuitePanel } from "./VerificationSuitePanel"
 import { repairProgressState } from "./repair-progress"
+import { VerificationSuitePanel } from "./VerificationSuitePanel"
 
 export function RepairPanel({
   run,
@@ -70,10 +71,17 @@ export function RepairPanel({
     queryFn: () => getVerificationSuites(run.id),
     refetchInterval: busy ? 2500 : false,
   })
-  const confirmed = currentReviewCandidates(candidates.data ?? []).filter(
+  const reviewed = currentReviewCandidates(candidates.data ?? [])
+  const confirmed = reviewed.filter(
     (row) =>
-      row.classification?.status === "confirmed" ||
+      (row.classification?.status === "confirmed" &&
+        row.classification.source === "human") ||
       (!row.classification && row.status === "confirmed"),
+  )
+  const hasAiConfirmed = reviewed.some(
+    (row) =>
+      row.classification?.status === "confirmed" &&
+      row.classification.source === "ai",
   )
   const defaultTargets = confirmed.length === 1 ? [confirmed[0].id] : []
   const targets = (selected ?? defaultTargets).filter((id) =>
@@ -170,6 +178,20 @@ export function RepairPanel({
             ? "已匹配固定测试集，新补丁会按该测试集的预期行为修复并执行验证。"
             : "前后验证使用匹配的固定测试集。"}
         </p>
+        {hasAiConfirmed && (
+          <p className="page-note">
+            AI 判定为真实的漏洞可在{" "}
+            <Link
+              className="text-action"
+              to="/audits/$auditId"
+              params={{ auditId: run.id }}
+              search={{ stage: "review" }}
+            >
+              AI 复审中人工确认
+            </Link>
+            后进入修复。
+          </p>
+        )}
         {start.error && <p role="alert">{start.error.message}</p>}
         <details>
           <summary>项目验收测试</summary>
