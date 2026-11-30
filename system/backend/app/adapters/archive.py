@@ -31,7 +31,10 @@ def extract_snapshot(
             members = bundle.infolist()
             if len(members) > audit_settings.FILE_LIMIT:
                 raise AuditError("压缩包文件数量超出限制")
-            for member in sorted(members, key=lambda item: item.filename):
+            # Hash normalized paths in the same component order as snapshot_digest.
+            for member in sorted(
+                members, key=lambda item: PurePosixPath(item.orig_filename).parts
+            ):
                 # ZipInfo normalizes separators on Windows; validate the stored name.
                 name = member.orig_filename
                 path = PurePosixPath(name)
