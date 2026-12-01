@@ -24,7 +24,6 @@ from app.persistence.workspace import Workspace
 from app.research_bridge.models import ResearchAuditBinding, ResearchBinding
 from app.services.stage_lifecycle import create_stage_run
 from app.services.uploads import create_run
-from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine
 
 
@@ -58,9 +57,9 @@ class ScoutModel:
 
 @pytest.fixture
 def bridge_case(tmp_path, monkeypatch):
-    db = create_engine(
-        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
-    )
+    # Discovery branches run concurrently. Separate DB connections keep one
+    # branch's Session cleanup from rolling back the other's transaction.
+    db = create_engine(f"sqlite:///{tmp_path / 'platform.db'}")
     SQLModel.metadata.create_all(
         db,
         tables=[
@@ -200,7 +199,7 @@ def scanner(bridge_case, monkeypatch, tmp_path):
     return calls
 
 
-def upload(case, *, dual=False):
+def upload(case, *, dual=False, pin_archive_cache=False):
     db, owner, _, source = case
     archive = source.parent / "new-upload.zip"
     with ZipFile(archive, "w") as stream:
@@ -214,6 +213,7 @@ def upload(case, *, dual=False):
             "python",
             dual_engine=dual,
             suite="test.qls",
+            pin_archive_cache=pin_archive_cache,
         )
 
 

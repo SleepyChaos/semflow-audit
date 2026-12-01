@@ -1,6 +1,7 @@
 """Find same-workspace stage receipts without sharing writable platform records."""
 
 from hashlib import sha256
+from uuid import UUID
 
 from semflow_contracts.bundles import (
     CandidateBundle,
@@ -17,6 +18,7 @@ from app.domain.audit import AuditError
 from app.persistence.audit_models import AuditRun
 from app.persistence.stage_models import StageRun
 from app.research_bridge.models import ResearchBinding
+from app.services.archive_cache import pinned_chain
 
 CACHE_MISS = (AuditError, ResearchError, OSError, KeyError, ValueError)
 
@@ -42,7 +44,7 @@ def content_identity(value):
 
 
 def originals(session, stage, audit):
-    return session.exec(
+    query = (
         select(StageRun, ResearchBinding)
         .join(AuditRun, AuditRun.id == StageRun.audit_id)
         .join(ResearchBinding, ResearchBinding.stage_id == StageRun.id)
@@ -58,6 +60,13 @@ def originals(session, stage, audit):
         )
         .order_by(col(StageRun.created_at).desc())
     )
+    chain = pinned_chain(session, audit.id)
+    if chain is not None:
+        ids = chain.get("stages", {}).get(stage.kind, [])
+        if not ids:
+            return ()
+        query = query.where(col(StageRun.id).in_([UUID(value) for value in ids]))
+    return session.exec(query)
 
 
 def read_cache_bundle(root, ref, schema, snapshot_id):

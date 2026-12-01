@@ -203,7 +203,7 @@ def test_source_reuse_selects_compatible_scout_continuation(
         stream.write(source / "app.py", "app.py")
         stream.writestr("second.py", "answer = 42\n")
 
-    def new_audit():
+    def new_audit(*, pin_archive_cache=False):
         with Session(db) as session:
             return create_run(
                 session,
@@ -213,6 +213,7 @@ def test_source_reuse_selects_compatible_scout_continuation(
                 "python",
                 suite="test.qls",
                 dual_engine=True,
+                pin_archive_cache=pin_archive_cache,
             )
 
     original = new_audit()
@@ -258,7 +259,9 @@ def test_source_reuse_selects_compatible_scout_continuation(
             research_root() / "artifacts" / str(ref.owner_execution_id) / ref.path
         ).write_bytes(b"invalid")
         expected_receipt = first_receipt
-    uploaded = new_audit()
+    # The pinned path fixes the exact usable continuation. The corruption
+    # case also exercises the legacy caller's existing shorter-chain fallback.
+    uploaded = new_audit(pin_archive_cache=not damaged)
     cached = run_scan(str(uploaded.id))
     assert scanner == ["database", "analyze"]
     coverage = cached.coverage["dual_engine"]["scout"]["coverage"]

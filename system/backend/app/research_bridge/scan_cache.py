@@ -4,6 +4,7 @@ import logging
 import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import UUID
 
 from semflow_contracts.runs import ScoutSpec, validate_spec
 from semflow_research.public.runs import inspect
@@ -18,6 +19,7 @@ from app.research_bridge.requests import research_root
 from app.research_bridge.scan_projection import project_scan
 from app.research_bridge.scan_requests import attach_scout
 from app.research_bridge.stage_cache import CACHE_MISS, content_identity
+from app.services.archive_cache import pinned_chain
 
 logger = logging.getLogger(__name__)
 
@@ -84,13 +86,13 @@ def _scout_identity(spec):
     return value
 
 
-def _scout_options(session, audit, origin, result, root):
+def _scout_options(session, audit, origin, result, root, lineage=None):
     base_stage, base_binding, base = _scout_origin(session, origin, result, root)
     base_spec = validate_spec(base_binding.request)
     identity = _scout_identity(base_spec)
     known = {base.execution_id}
     options = [(base_stage, base_binding, base)]
-    stages = session.exec(
+    query = (
         select(StageRun, ResearchBinding)
         .join(ResearchBinding, ResearchBinding.stage_id == StageRun.id)
         .join(AuditRun, AuditRun.id == StageRun.audit_id)
@@ -106,7 +108,14 @@ def _scout_options(session, audit, origin, result, root):
             StageRun.id != base_stage.id,
         )
         .order_by(col(StageRun.created_at))
-    ).all()
+    )
+    if lineage is not None:
+        if not lineage or lineage[0] != str(base.execution_id):
+            return []
+        query = query.where(
+            col(ResearchBinding.execution_id).in_([UUID(value) for value in lineage])
+        )
+    stages = session.exec(query).all()
     for stage, binding in stages:
         if not binding.manifest or not stage.inputs.get("continuation_from_id"):
             continue
@@ -133,6 +142,13 @@ def _scout_options(session, audit, origin, result, root):
         known.add(child.execution_id)
         options.append((stage, binding, child))
 
+    if lineage is not None:
+        return [
+            (binding, child)
+            for _, binding, child in options
+            if str(child.execution_id) == lineage[-1]
+        ]
+
     # The stored stage view only orders receipts. The projection reads the
     # actual coverage and entity bundles from the verified result artifacts.
     return [
@@ -153,7 +169,10 @@ def reuse_scan(session: Session, binding, audit, spec):
     if audit.status != "running":
         return None
     root = research_root()
-    origins = session.exec(
+    chain = pinned_chain(session, audit.id, projected=False)
+    if chain == {}:
+        return None
+    query = (
         select(ResearchAuditBinding)
         .join(AuditRun, AuditRun.id == ResearchAuditBinding.audit_id)
         .where(
@@ -167,7 +186,10 @@ def reuse_scan(session: Session, binding, audit, spec):
             col(ResearchAuditBinding.manifest).is_not(None),
         )
         .order_by(col(AuditRun.created_at).desc())
-    ).all()
+    )
+    if chain is not None:
+        query = query.where(ResearchAuditBinding.execution_id == UUID(chain["scan"]))
+    origins = session.exec(query).all()
     identity = _identity(spec)
     settings = CODEQL_SETTINGS + (
         SCOUT_SETTINGS if spec.operation == "discover" else ()
@@ -203,7 +225,14 @@ def reuse_scan(session: Session, binding, audit, spec):
             ):
                 continue
             options = (
-                _scout_options(session, audit, origin, result, root)
+                _scout_options(
+                    session,
+                    audit,
+                    origin,
+                    result,
+                    root,
+                    lineage=chain["scout"] if chain is not None else None,
+                )
                 if spec.operation == "discover"
                 else [None]
             )

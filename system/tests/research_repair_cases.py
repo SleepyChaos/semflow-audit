@@ -14,9 +14,9 @@ from sqlmodel import Session
 from tests.research_bridge_cases import upload
 
 
-def create_confirmed_repair(bridge_case, *, engine="native"):
+def create_confirmed_repair(bridge_case, *, engine="native", pin_archive_cache=False):
     db, owner, _, _ = bridge_case
-    audit = upload(bridge_case)
+    audit = upload(bridge_case, pin_archive_cache=pin_archive_cache)
     assert run_scan(str(audit.id)).status == "completed"
     with Session(db) as session:
         source = session.get(AuditRun, audit.id)
