@@ -41,6 +41,7 @@ export function repairProgressState(
       (scope?.workspace_snapshot ||
         tests?.patched_snapshot_hash ||
         rescan?.patched_snapshot_hash ||
+        syntax?.status === "passed" ||
         application?.status === "passed"),
   )
   const targets = candidateId ? [candidateId] : (record?.candidate_ids ?? [])
@@ -50,7 +51,11 @@ export function repairProgressState(
         stage.kind === "verification_suite" &&
         targets.length > 0 &&
         targets.every((id) =>
-          (stage.inputs.candidate_ids as string[] | undefined)?.includes(id),
+          (
+            (stage.result.candidate_ids ?? stage.inputs.candidate_ids) as
+              | string[]
+              | undefined
+          )?.includes(id),
         ),
     ),
   )
@@ -189,6 +194,6 @@ function testingStep(
       status: "attention",
     }
   if (syntax === "passed")
-    return { ...step, detail: "语法通过，项目测试可单独运行", status: "done" }
+    return { ...step, detail: "语法已通过，项目前后对比待运行" }
   return step
 }

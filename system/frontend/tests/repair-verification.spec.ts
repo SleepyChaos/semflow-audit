@@ -64,6 +64,47 @@ const suite = {
   },
 }
 
+test("Native 语法检查通过后保留补丁完成状态，等待独立前后对比", async ({
+  page,
+}) => {
+  await mockAuditApi(page, {
+    "/audits/task-1/candidates": [{ ...candidate, status: "confirmed" }],
+    "/audits/task-1/stages": [
+      {
+        id: record.stage_id,
+        kind: "repair",
+        status: "completed",
+        phase: "repair_result_ready",
+        inputs: { candidate_ids: record.candidate_ids },
+        result: { repair_id: record.id },
+        created_at: "2026-12-01T04:00:00Z",
+      },
+    ],
+    "/audits/task-1/repairs": [
+      {
+        ...record,
+        status: "checks_passed",
+        validation: {
+          syntax: { status: "passed" },
+          rescan: { status: "not_run" },
+        },
+        comparison: { status: "missing" },
+        acceptance_ready: false,
+      },
+    ],
+  })
+  await page.goto("/audits/task-1?stage=repair")
+  const workflow = page.getByRole("list", { name: "代码修复流程" })
+  await expect(workflow.getByText("补丁已生成", { exact: true })).toBeVisible()
+  await expect(
+    workflow.getByText("语法已通过，项目前后对比待运行", { exact: true }),
+  ).toBeVisible()
+  await expect(workflow.getByText("已完成", { exact: true })).toHaveCount(2)
+  await expect(
+    page.getByRole("button", { name: "审阅后接受补丁" }),
+  ).toHaveCount(0)
+})
+
 test("修复任务结束后继续读取仍在运行的前后对比", async ({ page }) => {
   let finished = false
   await mockAuditApi(page, {
