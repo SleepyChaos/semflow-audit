@@ -127,6 +127,7 @@ async def upload_run(
                 language,
                 selected_rules,
                 dual_engine=True,
+                pin_archive_cache=True,
             )
         except AuditError as exc:
             raise HTTPException(422, str(exc))
@@ -154,6 +155,7 @@ def retry(identifier: UUID, session: SessionDep, workspace: LocalWorkspace):
         previous.custom_rule_ids,
         dual_engine=previous.coverage.get("pipeline_version") == "2",
         suite=previous.suite,
+        pin_archive_cache=True,
     )
     dispatch(run, session)
     return run

@@ -61,6 +61,11 @@ class ResearchAuditBinding(ReceiptBinding, table=True):
         default=None, foreign_key="stage_run.id", ondelete="SET NULL"
     )
     policy: dict = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
+    # Peer: archive_cache.plan_archive -> scan_cache / stage_cache / report_cache.
+    # Versioned private metadata; a missing plan preserves the legacy cache path.
+    archive_cache: dict | None = Field(
+        default=None, sa_column=Column(JSON, nullable=True)
+    )
     request: dict = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
     resources: dict = Field(
         default_factory=dict, sa_column=Column(JSON, nullable=False)

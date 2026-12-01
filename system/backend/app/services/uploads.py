@@ -20,6 +20,7 @@ def create_run(
     *,
     dual_engine: bool = False,
     suite: str | None = None,
+    pin_archive_cache: bool = False,
 ) -> AuditRun:
     identifier = uuid4()
     store = ArtifactStore()
@@ -58,9 +59,16 @@ def create_run(
         from app.research_bridge.models import ResearchAuditBinding
         from app.research_bridge.requests import freeze_policy
 
-        session.add(
-            ResearchAuditBinding(audit_id=run.id, policy=freeze_policy("scout", "7"))
+        binding = ResearchAuditBinding(
+            audit_id=run.id, policy=freeze_policy("scout", "7")
         )
+        if pin_archive_cache:
+            from app.services.archive_cache import plan_archive
+
+            binding.archive_cache = plan_archive(
+                session, run, binding.policy, directory / "upload.zip"
+            )
+        session.add(binding)
         session.commit()
         session.refresh(run)
         return run
