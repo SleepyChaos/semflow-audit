@@ -43,6 +43,7 @@ def test_python_credential_target_freezes_separate_anchor_prompt():
 def test_static_draft_cache_reuses_only_compatible_corpus(
     bridge_case, scanner, monkeypatch
 ):
+    from app.application import archive_fallback
     from app.persistence.knowledge_models import KnowledgeChunk
 
     from tests.research_repair_cases import create_confirmed_repair
@@ -52,8 +53,13 @@ def test_static_draft_cache_reuses_only_compatible_corpus(
     assert origin.status == "completed", origin.error
     first_phases = phases.copy()
     db = bridge_case[0]
+    monkeypatch.setattr(archive_fallback, "engine", db)
+    monkeypatch.setattr(archive_fallback, "remaining_seconds", lambda *_: 0)
+    monkeypatch.setattr(
+        "app.jobs.archive_cache.execute_archive_fallback.apply_async", lambda **_: None
+    )
     for change in (False, True):
-        next_repair = create_confirmed_repair(bridge_case)
+        next_repair = create_confirmed_repair(bridge_case, pin_archive_cache=True)
         with Session(db) as session:
             repair = session.get(StageRun, next_repair)
             audit_id = repair.audit_id
@@ -69,6 +75,10 @@ def test_static_draft_cache_reuses_only_compatible_corpus(
         with TestClient(app) as client:
             response = client.post(f"/api/v1/audits/{audit_id}/rule", json=inputs)
             assert response.status_code == 201, response.text
+            assert (
+                archive_fallback.attempt_fallback(response.json()["id"], False)
+                != change
+            )
             result = run_stage(response.json()["id"])
             assert result.status == "completed", result.error
             rule_id = result.result["rule_id"]

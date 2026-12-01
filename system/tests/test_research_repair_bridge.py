@@ -17,6 +17,7 @@ def test_native_repair_cache_across_uploads(
     bridge_case, scanner, repair_model, syntax, monkeypatch, changed_decision
 ):
     from app.adapters.codeql.scanner import CodeQLScanner
+    from app.application import archive_fallback
     from app.persistence.stage_models import Decision, RepairRecord
     from app.research_bridge.comparison_projection import _repair_aliases
     from app.research_bridge.repair_integrity import verify_if_bound
@@ -26,7 +27,7 @@ def test_native_repair_cache_across_uploads(
     monkeypatch.setattr(CodeQLScanner, "version", lambda self: "scripted-codeql")
     first = run_stage(str(create_confirmed_repair(bridge_case)))
     assert first.status == "completed", first.error
-    next_id = create_confirmed_repair(bridge_case)
+    next_id = create_confirmed_repair(bridge_case, pin_archive_cache=True)
     db = bridge_case[0]
     with Session(db) as session:
         current = session.get(StageRun, next_id)
@@ -38,6 +39,9 @@ def test_native_repair_cache_across_uploads(
             decision.reason = "The reviewer provided different remediation requirements"
             session.add(decision)
             session.commit()
+    monkeypatch.setattr(archive_fallback, "engine", db)
+    monkeypatch.setattr(archive_fallback, "remaining_seconds", lambda *_: 0)
+    assert archive_fallback.attempt_fallback(str(next_id), False) != changed_decision
     second = run_stage(str(next_id))
     assert second.status == "completed", second.error
     assert scanner == ["database", "analyze"]

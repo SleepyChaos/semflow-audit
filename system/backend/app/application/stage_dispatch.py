@@ -36,4 +36,9 @@ def dispatch_stage(
             .values(status="failed", error="阶段任务队列不可用，请恢复后创建新的执行")
         )
         session.commit()
+    else:
+        if not resume and publisher is None:
+            from app.application.archive_fallback import schedule_fallback
+
+            schedule_fallback(session, stage)
     session.refresh(stage)

@@ -5,7 +5,7 @@ from app.core.audit_config import audit_settings
 celery_app = Celery(
     "audit",
     broker=audit_settings.REDIS_URL,
-    include=["app.jobs.scan", "app.jobs.stages"],
+    include=["app.jobs.scan", "app.jobs.stages", "app.jobs.archive_cache"],
 )
 celery_app.conf.update(
     task_serializer="json",

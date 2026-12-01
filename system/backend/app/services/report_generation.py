@@ -180,23 +180,34 @@ def report_state(stages: list, fingerprint: str) -> dict:
 
 
 class ReportService:
-    def __init__(self, stage_id, provider):
+    def __init__(self, stage_id, provider, *, session=None):
         self.stage_id, self.provider = stage_id, provider
         self.repository = StageRepository()
-        self.stage = self.repository.get(stage_id)
-        self.audit = AuditRepository().get(str(self.stage.audit_id))
+        self.session = session
+        if session is None:
+            self.stage = self.repository.get(stage_id)
+            self.audit = AuditRepository().get(str(self.stage.audit_id))
+        else:
+            from uuid import UUID
+
+            from app.persistence.audit_models import AuditRun
+            from app.persistence.stage_models import StageRun
+
+            self.stage = session.get(StageRun, UUID(stage_id))
+            self.audit = session.get(AuditRun, self.stage.audit_id)
         self.directory = ArtifactStore().directory(stage_id)
 
     def current(self):
         from app.services.reports import build_report
 
+        if self.session is not None:
+            self.session.expire_all()
+            return build_report(self.session, self.audit)
         with Session(engine) as session:
             self.audit = AuditRepository().get(str(self.stage.audit_id))
             return build_report(session, self.audit)
 
-    def prepare(self, _state):
-        self.repository.active(self.stage_id)
-        report = self.current()
+    def _validated_source(self, report):
         fingerprint = source_fingerprint(report)
         if fingerprint != self.stage.inputs["source_fingerprint"]:
             raise AuditError(
@@ -216,7 +227,10 @@ class ReportService:
             from app.services.evidence import valid_evidence
 
             evidence = valid_evidence(
-                self.audit.id, [UUID(row["id"]) for row in source["evidence"]], False
+                self.audit.id,
+                [UUID(row["id"]) for row in source["evidence"]],
+                False,
+                session=self.session,
             )
             if self.stage.prompt_version == "6" and any(
                 row.snapshot_hash != self.audit.snapshot_hash
@@ -224,6 +238,11 @@ class ReportService:
                 for row in evidence
             ):
                 raise AuditError("报告证据已变化", code="integrity_error")
+        return source, fingerprint
+
+    def prepare(self, _state):
+        self.repository.active(self.stage_id)
+        source, fingerprint = self._validated_source(self.current())
         path = self.directory / "report-source.json"
         path.write_text(
             json.dumps(source, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -248,30 +267,9 @@ class ReportService:
             raise AuditError("报告冻结材料被修改，不能继续生成", code="integrity_error")
         if self.stage.prompt_version == "6":
             source, _ = report_cache.cache_material(source)
-            key = report_cache.cache_key(self.stage, source)
-            cached = (
-                None
-                if self.stage.inputs.get("force_narrative")
-                else report_cache.find_narrative(self.audit, self.stage, key)
-            )
-            if cached:
-                narrative, origin, model = cached
-                try:
-                    validate_issues(
-                        [
-                            ReportIssue.model_validate(row)
-                            for row in narrative["issues"]
-                        ],
-                        source,
-                    )
-                except AuditError, KeyError, TypeError, ValueError:
-                    pass
-                else:
-                    return {
-                        "narrative": narrative,
-                        "reused_from": origin,
-                        "origin_model": model,
-                    }
+            cached = self._cached_narrative(source)
+            if cached is not None:
+                return cached
         responses = []
         batches = [overview_material(source), *report_batches(source)]
         for index, batch in enumerate(batches):
@@ -289,8 +287,40 @@ class ReportService:
             )
         return {"narrative": combine_reports(responses[1:], responses[0])}
 
+    def _cached_narrative(self, normalized_source):
+        if self.stage.inputs.get("force_narrative"):
+            return None
+        key = report_cache.cache_key(self.stage, normalized_source)
+        cached = report_cache.find_narrative(
+            self.audit, self.stage, key, session=self.session
+        )
+        if cached is None:
+            return None
+        narrative, origin, model = cached
+        try:
+            validate_issues(
+                [ReportIssue.model_validate(row) for row in narrative["issues"]],
+                normalized_source,
+            )
+        except AuditError, KeyError, TypeError, ValueError:
+            return None
+        return {"narrative": narrative, "reused_from": origin, "origin_model": model}
+
+    def replay(self):
+        """Cache-only path. The caller holds the queued-to-running claim."""
+        if self.session is None or self.stage.prompt_version != "6":
+            return None
+        source, fingerprint = self._validated_source(self.current())
+        normalized, _ = report_cache.cache_material(source)
+        cached = self._cached_narrative(normalized)
+        if cached is None:
+            return None
+        self.save({**cached, "source_fingerprint": fingerprint})
+        return self.stage
+
     def save(self, state):
-        self.repository.active(self.stage_id)
+        if self.session is None:
+            self.repository.active(self.stage_id)
         report = self.current()
         if source_fingerprint(report) != state["source_fingerprint"]:
             raise AuditError(
@@ -331,12 +361,22 @@ class ReportService:
         (self.directory / "ai-report.json").write_text(
             json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
         )
-        self.repository.update(
-            self.stage_id,
-            status="completed",
-            phase="chinese_report_ready",
-            result=result,
-            model=state.get("origin_model") if origin else self.provider.model,
-            usage={} if origin else self.provider.usage,
-        )
+        values = {
+            "status": "completed",
+            "phase": "chinese_report_ready",
+            "result": result,
+            "model": state.get("origin_model") if origin else self.provider.model,
+            "usage": {} if origin else self.provider.usage,
+        }
+        if self.session is None:
+            self.repository.update(self.stage_id, **values)
+        else:
+            from app.models import get_datetime_utc
+
+            for key, value in values.items():
+                setattr(self.stage, key, value)
+            self.stage.updated_at = get_datetime_utc()
+            self.session.add(self.stage)
+            self.session.commit()
+            self.session.refresh(self.stage)
         return {"saved": True}

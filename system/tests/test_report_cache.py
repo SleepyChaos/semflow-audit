@@ -52,9 +52,26 @@ class ReportModel:
         )
 
 
-def _audit(db, owner, archive, name, decision=None):
+def _audit(db, owner, archive, name, decision=None, *, scan=False, pin=False):
     with Session(db) as session:
-        audit = create_run(session, owner, archive, name, "python")
+        audit = create_run(
+            session,
+            owner,
+            archive,
+            name,
+            "python",
+            suite="test.qls" if scan else None,
+            pin_archive_cache=pin,
+        )
+        audit_id = audit.id
+    if scan:
+        from app.runtime.scans import run_scan
+
+        assert run_scan(str(audit_id)).status == "completed"
+    with Session(db) as session:
+        from app.persistence.audit_models import AuditRun
+
+        audit = session.get(AuditRun, audit_id)
         audit.status = "completed"
         stage = StageRun(audit_id=audit.id, kind="manual_evidence", status="completed")
         session.add(audit)
@@ -160,3 +177,49 @@ def test_identical_upload_reuses_report_and_rebinds_citations(bridge_case, monke
         assert calls == 2
         _, calls = _report(client, repeated, force=True)
         assert calls == 2
+
+
+def test_report_fallback_uses_pinned_narrative_and_local_citations(
+    bridge_case, scanner, monkeypatch
+):
+    from app.adapters.codeql.scanner import CodeQLScanner
+    from app.application import archive_fallback
+
+    db, owner, _, _ = bridge_case
+    RuleVersion.__table__.create(db)
+    monkeypatch.setattr(CodeQLScanner, "version", lambda self: "scripted-codeql")
+    monkeypatch.setattr("app.services.report_generation.engine", db)
+    monkeypatch.setattr("app.services.report_cache.engine", db)
+    monkeypatch.setattr(archive_fallback, "engine", db)
+    monkeypatch.setattr(archive_fallback, "remaining_seconds", lambda *_: 0)
+    monkeypatch.setattr(stages.execute_stage, "delay", lambda *_: None)
+    scheduled = []
+    monkeypatch.setattr(
+        "app.jobs.archive_cache.execute_archive_fallback.apply_async",
+        lambda **kwargs: scheduled.append(kwargs),
+    )
+    archive = ArtifactStore().directory(str(uuid4())) / "config.zip"
+    with ZipFile(archive, "w") as bundle:
+        bundle.writestr("app.py", "DEBUG = False\n")
+        bundle.writestr("config.py", "DEBUG = False\n")
+    origin, _, _ = _audit(db, owner, archive, "初次项目", scan=True)
+    with TestClient(app) as client:
+        first, calls = _report(client, origin)
+        assert calls == 2
+        repeated, candidate, evidence = _audit(
+            db, owner, archive, "重新上传", scan=True, pin=True
+        )
+        response = client.post(f"/api/v1/audits/{repeated}/report-analysis", json={})
+        assert response.status_code == 200, response.text
+        identifier = response.json()["id"]
+        assert scheduled == [
+            {"args": [identifier, False], "countdown": 0, "queue": "archive-cache"}
+        ]
+        assert archive_fallback.attempt_fallback(identifier, False)
+        assert not archive_fallback.attempt_fallback(identifier, False)
+    stage = ReportService(identifier, None).stage
+    assert stage.status == "completed" and stage.usage == {} and stage.model_calls == []
+    assert stage.result["narrative"]["issues"][0]["candidate_id"] == candidate
+    assert stage.result["narrative"]["issues"][0]["evidence_ids"] == [evidence]
+    provenance = ArtifactStore().directory(identifier) / "report-cache-provenance.json"
+    assert json.loads(provenance.read_text()) == {"origin_stage_id": str(first.id)}

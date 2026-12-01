@@ -38,6 +38,10 @@ def dispatch(run: AuditRun, session: SessionDep) -> None:
         run.status, run.error = "failed", "任务队列不可用，请恢复队列后重试"
         session.add(run)
         session.commit()
+    else:
+        from app.application.archive_fallback import schedule_fallback
+
+        schedule_fallback(session, run)
 
 
 @router.get("/environment")

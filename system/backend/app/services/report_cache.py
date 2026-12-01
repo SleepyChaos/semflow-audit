@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from uuid import UUID
 
 from sqlmodel import Session, select
 
@@ -9,6 +10,7 @@ from app.adapters.artifacts import ArtifactStore
 from app.core.db import engine
 from app.persistence.audit_models import AuditRun
 from app.persistence.stage_models import StageRun
+from app.services.archive_cache import pinned_chain
 
 CACHE_VERSION = "defensive-report/1"
 PROJECT_LABEL = "本次审计项目"
@@ -101,33 +103,41 @@ def cache_key(stage, material):
     )
 
 
-def find_narrative(audit, stage, key):
+def find_narrative(audit, stage, key, *, session=None):
     if not audit.snapshot_hash or audit.status != "completed":
         return None
-    with Session(engine) as session:
-        origins = session.exec(
-            select(StageRun)
-            .join(AuditRun, AuditRun.id == StageRun.audit_id)
-            .where(
-                AuditRun.owner_id == audit.owner_id,
-                AuditRun.snapshot_hash == audit.snapshot_hash,
-                AuditRun.status == "completed",
-                StageRun.kind == "report",
-                StageRun.status == "completed",
-                StageRun.prompt_version == stage.prompt_version,
-            )
-            .order_by(StageRun.created_at.desc())
+    if session is None:
+        with Session(engine) as db:
+            return find_narrative(audit, stage, key, session=db)
+    query = (
+        select(StageRun)
+        .join(AuditRun, AuditRun.id == StageRun.audit_id)
+        .where(
+            AuditRun.owner_id == audit.owner_id,
+            AuditRun.snapshot_hash == audit.snapshot_hash,
+            AuditRun.status == "completed",
+            StageRun.kind == "report",
+            StageRun.status == "completed",
+            StageRun.prompt_version == stage.prompt_version,
         )
-        for origin in origins:
-            path = ArtifactStore().directory(str(origin.id)) / CACHE_FILE
-            try:
-                cached = json.loads(path.read_text(encoding="utf-8"))
-                if (
-                    cached["key"] == key
-                    and cached["narrative_sha256"] == digest(cached["narrative"])
-                    and cached["result_sha256"] == digest(origin.result)
-                ):
-                    return cached["narrative"], str(origin.id), origin.model
-            except OSError, KeyError, ValueError, TypeError:
-                continue
+        .order_by(StageRun.created_at.desc())
+    )
+    chain = pinned_chain(session, audit.id)
+    if chain is not None:
+        ids = chain.get("stages", {}).get("report", [])
+        if not ids:
+            return None
+        query = query.where(StageRun.id.in_([UUID(value) for value in ids]))
+    for origin in session.exec(query):
+        path = ArtifactStore().directory(str(origin.id)) / CACHE_FILE
+        try:
+            cached = json.loads(path.read_text(encoding="utf-8"))
+            if (
+                cached["key"] == key
+                and cached["narrative_sha256"] == digest(cached["narrative"])
+                and cached["result_sha256"] == digest(origin.result)
+            ):
+                return cached["narrative"], str(origin.id), origin.model
+        except OSError, KeyError, ValueError, TypeError:
+            continue
     return None

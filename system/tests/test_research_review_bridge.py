@@ -93,9 +93,15 @@ def test_new_review_runs_kernel_and_preserves_static_identity_and_human_gate(
 
 @pytest.mark.parametrize("dual", [False, True])
 def test_source_review_reuses_across_uploads_and_keeps_uncertain_verdict(
-    bridge_case, scanner, dual
+    bridge_case, scanner, dual, monkeypatch
 ):
+    from app.adapters.codeql.scanner import CodeQLScanner
+    from app.application import archive_fallback
     from semflow_contracts.modelio.unified_review import UnifiedReviewResponse
+
+    monkeypatch.setattr(archive_fallback, "engine", bridge_case[0])
+    monkeypatch.setattr(archive_fallback, "remaining_seconds", lambda *_: 0)
+    monkeypatch.setattr(CodeQLScanner, "version", lambda self: "scripted-codeql")
 
     class CurrentReviewModel(ReviewModel):
         def generate(self, purpose, payload, schema):
@@ -127,10 +133,8 @@ def test_source_review_reuses_across_uploads_and_keeps_uncertain_verdict(
 
     db, owner, _, _ = bridge_case
     audit = upload(bridge_case, dual=dual)
-    assert (
-        run_scan(str(audit.id), model=CurrentScoutModel() if dual else None).status
-        == "completed"
-    )
+    initial_scan = run_scan(str(audit.id), model=CurrentScoutModel() if dual else None)
+    assert initial_scan.status == "completed", initial_scan.error
     with Session(db) as session:
         stage = create_stage_run(
             session,
@@ -162,7 +166,7 @@ def test_source_review_reuses_across_uploads_and_keeps_uncertain_verdict(
             client.get(f"/api/v1/audits/{audit.id}/candidates").json()[0]["status"]
             == "pending"
         )
-    another = upload(bridge_case, dual=dual)
+    another = upload(bridge_case, dual=dual, pin_archive_cache=True)
     assert (
         run_scan(str(another.id), model=CurrentScoutModel() if dual else None).status
         == "completed"
@@ -177,6 +181,9 @@ def test_source_review_reuses_across_uploads_and_keeps_uncertain_verdict(
                 {"max_steps": steps, "supplement_insufficient": False},
             )
         repeat_model = CurrentReviewModel()
+        assert archive_fallback.attempt_fallback(str(repeated.id), False) == (
+            steps == 1
+        )
         replayed = run_stage(
             str(repeated.id), kernel_model_factory=lambda model=repeat_model: model
         )

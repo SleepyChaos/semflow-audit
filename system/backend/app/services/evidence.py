@@ -236,12 +236,14 @@ class EvidenceService:
 
 
 def valid_evidence(
-    audit_id: UUID, ids: list[UUID], require_code: bool = True
+    audit_id: UUID, ids: list[UUID], require_code: bool = True, *, session=None
 ) -> list[Evidence]:
-    with Session(engine) as session:
-        rows = session.exec(
-            select(Evidence).where(Evidence.audit_id == audit_id, Evidence.id.in_(ids))
-        ).all()
+    if session is None:
+        with Session(engine) as db:
+            return valid_evidence(audit_id, ids, require_code, session=db)
+    rows = session.exec(
+        select(Evidence).where(Evidence.audit_id == audit_id, Evidence.id.in_(ids))
+    ).all()
     if len({row.id for row in rows}) != len(set(ids)):
         raise AuditError("证据不存在或属于其他审计任务")
     if require_code and not any(row.kind in {"code", "query"} for row in rows):
