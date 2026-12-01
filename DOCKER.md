@@ -22,15 +22,17 @@ macOS 可双击根目录 `一键启动-Docker.command`；Windows 可双击 `一�
 - 工作台：http://localhost:5174
 - API 文档：http://localhost:8001/docs
 - 状态：`docker compose --env-file .env -f compose.yml -p semflow-audit ps -a`
-- 日志：`docker compose --env-file .env -f compose.yml -p semflow-audit logs --tail 100 backend worker init`
+- 日志：`docker compose --env-file .env -f compose.yml -p semflow-audit logs --tail 100 backend worker archive-cache-worker init`
 - 停止并保留数据：`docker compose --env-file .env -f compose.yml -p semflow-audit down`
 - 更新代码后重新构建：`docker compose --env-file .env -f compose.yml -p semflow-audit up -d --build --wait`
 
-Compose 启动 PostgreSQL、Redis、一次性数据库初始化、API、Celery Worker 和 Nginx 前端。`init` 成功退出是正常状态；它自动执行 Alembic、工作区初始化与 LangGraph 检查点建表。前端同源代理 `/api/`，支持深层路由刷新。各宿主机端口仅绑定本地回环地址。
+Compose 启动 PostgreSQL、Redis、一次性数据库初始化、API、Celery Worker、缓存 Worker 和 Nginx 前端。`init` 成功退出是正常状态；它自动执行 Alembic、工作区初始化与 LangGraph 检查点建表。前端同源代理 `/api/`，支持深层路由刷新。各宿主机端口仅绑定本地回环地址。
+
+`archive-cache-worker` 监听独立的 `archive-cache` 队列。同一 ZIP 有兼容历史链时，操作在 20–30 秒后仍排队，缓存 Worker 会校验并投影该条历史链的结果。缓存未命中时主 Worker 可以继续认领任务。已经开始执行的任务继续使用原执行。
 
 务必在仓库根目录运行：根目录 `compose.yml` 定义完整服务，`system/compose.yml` 只定义数据库和 Redis。两者默认项目名分别为 `semflow-audit` 和 `semflow-audit-ui`，但默认数据库端口相同，请勿同时运行。若此前从 `system/` 使用 `-p semflow-audit` 启动过数据库，可直接在根目录使用同一项目名启动完整服务，沿用已有数据库卷。
 
-启动后检查 `docker compose --env-file .env -f compose.yml -p semflow-audit ps -a`：`backend`、`worker`、`frontend`、`db`、`redis` 应为健康状态，`init` 应为 `Exited (0)`。通过前端的 `/api/v1/utils/health-check/` 可检查 Nginx 到 API 的代理链路。
+启动后检查 `docker compose --env-file .env -f compose.yml -p semflow-audit ps -a`。确认 `backend`、`worker`、`archive-cache-worker`、`frontend`、`db`、`redis` 健康，且 `init` 为 `Exited (0)`。通过前端的 `/api/v1/utils/health-check/` 可检查 Nginx 到 API 的代理链路。
 
 ## 本地配置和持久化
 

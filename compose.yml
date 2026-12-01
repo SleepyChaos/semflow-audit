@@ -75,12 +75,25 @@ services:
   worker:
     <<: *app
     restart: unless-stopped
-    command: [celery, -A, app.jobs.celery_app:celery_app, worker, --pool=solo, --concurrency=1, --loglevel=INFO, --hostname=worker@%h]
+    command: [celery, -A, app.jobs.celery_app:celery_app, worker, --queues=celery, --pool=solo, --concurrency=1, --loglevel=INFO, --hostname=worker@%h]
     depends_on:
       init:
         condition: service_completed_successfully
     healthcheck:
       test: [CMD-SHELL, 'celery -A app.jobs.celery_app:celery_app inspect ping --destination "worker@$$HOSTNAME" --timeout 3 | grep -q pong']
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+  archive-cache-worker:
+    <<: *app
+    restart: unless-stopped
+    command: [celery, -A, app.jobs.celery_app:celery_app, worker, --queues=archive-cache, --pool=solo, --concurrency=1, --loglevel=INFO, --hostname=archive-cache@%h]
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD-SHELL, 'celery -A app.jobs.celery_app:celery_app inspect ping --destination "archive-cache@$$HOSTNAME" --timeout 3 | grep -q pong']
       interval: 15s
       timeout: 10s
       retries: 10
