@@ -56,9 +56,14 @@ export function RulePanel({
     (row) => !confirmed.some((c) => c.id === sourceId(row.stage_id)),
   )
   const standaloneRule = standalone.find((row) => `rule:${row.id}` === focused)
+  const firstWithRule = confirmed.find((candidate) =>
+    taskRules.some((item) => sourceId(item.stage_id) === candidate.id),
+  )
   const current = standaloneRule
     ? undefined
-    : (confirmed.find((row) => row.id === focused) ?? confirmed[0])
+    : (confirmed.find((row) => row.id === focused) ??
+      firstWithRule ??
+      confirmed[0])
   const related = standaloneRule
     ? [standaloneRule]
     : taskRules.filter((row) => sourceId(row.stage_id) === current?.id)
