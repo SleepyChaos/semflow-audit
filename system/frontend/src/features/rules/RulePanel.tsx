@@ -8,6 +8,7 @@ import {
   getRules,
   type StageRun,
 } from "@/api/stages"
+import { Badge } from "@/components/ui/badge"
 import { currentReviewCandidates } from "@/features/ai-review/review-status"
 import { StageHistory } from "@/features/stages/StageHistory"
 import { RuleCard } from "./RuleCard"
@@ -181,11 +182,17 @@ export function RulePanel({
                     <small>
                       {row.location.file}:{row.location.line} · {row.weakness}
                     </small>
-                    <small>
-                      {versions.length
-                        ? `${versions.length} 个规则版本`
-                        : "尚未生成规则"}
-                    </small>
+                    {versions.length > 0 ? (
+                      <Badge
+                        variant="outline"
+                        className="border-[#b6d9c8] bg-[#e7f5ee] text-[#24674b]"
+                      >
+                        已生成规则
+                        {versions.length > 1 && ` · ${versions.length} 个版本`}
+                      </Badge>
+                    ) : (
+                      <small>尚未生成规则</small>
+                    )}
                   </button>
                 )
               })}

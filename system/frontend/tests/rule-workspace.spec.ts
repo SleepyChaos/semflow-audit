@@ -58,11 +58,23 @@ test("打开规则页时直接显示已有草稿的 CodeQL 内容", async ({ pag
 
   await page.goto("/audits/task-1?stage=rules")
   const result = page.getByRole("region", { name: "规则内容与验收结果" })
+  const targets = page.getByRole("complementary", { name: "规则漏洞列表" })
+  const generated = targets.getByRole("button", { name: /凭据配置检查/ })
+  const ungenerated = targets.getByRole("button", {
+    name: new RegExp(candidate.title),
+  })
+  await expect(generated.getByText("已生成规则", { exact: true })).toHaveCSS(
+    "color",
+    "rgb(36, 103, 75)",
+  )
+  await expect(
+    ungenerated.getByText("尚未生成规则", { exact: true }),
+  ).toBeVisible()
   await expect(
     result.getByRole("heading", { name: "凭据配置检测规则" }),
   ).toBeVisible()
   await expect(result.getByText(rule.query, { exact: true })).toBeVisible()
-  await page.getByRole("button", { name: new RegExp(candidate.title) }).click()
+  await ungenerated.click()
   await expect(
     result.getByRole("heading", { name: "该漏洞尚未生成检测规则" }),
   ).toBeVisible()
