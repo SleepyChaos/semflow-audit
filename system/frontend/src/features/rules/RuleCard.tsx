@@ -77,7 +77,7 @@ export function RuleCard({
           )}
         </div>
       )}
-      <details>
+      <details open={embedded}>
         <summary>查询与模型模块</summary>
         <pre className="source-code">{rule.query}</pre>
         {Object.entries(rule.modules).map(([name, content]) => (

@@ -28,6 +28,46 @@ const rule = {
   },
   retrieval: [],
 }
+
+test("打开规则页时直接显示已有草稿的 CodeQL 内容", async ({ page }) => {
+  const target = {
+    ...candidate,
+    id: "candidate-2",
+    identity_key: "config-1",
+    title: "凭据配置检查",
+    weakness: "CWE-798",
+    status: "confirmed",
+  }
+  await mockAuditApi(page, {
+    "/audits/task-1/candidates": [
+      { ...candidate, status: "confirmed" },
+      target,
+    ],
+    "/audits/task-1/stages": [
+      {
+        id: rule.stage_id,
+        kind: "rule",
+        status: "completed",
+        created_at: "2026-12-02T03:00:00Z",
+        inputs: { candidate_id: target.id, draft_only: true },
+        result: { rule_id: rule.id },
+      },
+    ],
+    "/rules/": [{ ...rule, title: "凭据配置检测规则" }],
+  })
+
+  await page.goto("/audits/task-1?stage=rules")
+  const result = page.getByRole("region", { name: "规则内容与验收结果" })
+  await expect(
+    result.getByRole("heading", { name: "凭据配置检测规则" }),
+  ).toBeVisible()
+  await expect(result.getByText(rule.query, { exact: true })).toBeVisible()
+  await page.getByRole("button", { name: new RegExp(candidate.title) }).click()
+  await expect(
+    result.getByRole("heading", { name: "该漏洞尚未生成检测规则" }),
+  ).toBeVisible()
+})
+
 test("前后对比运行期间仍可提交规则草稿", async ({ page }) => {
   await mockAuditApi(page, {
     "/audits/task-1/candidates": [{ ...candidate, status: "confirmed" }],
@@ -133,7 +173,6 @@ test("规则审计页显示生成、测试和草稿入库三步", async ({ page 
   await page.getByText("测试详情", { exact: true }).click()
   await expect(page.getByText("匹配到候选，待确认是否为同一漏洞")).toBeVisible()
   await expect(page.getByText("独立测试", { exact: true })).toBeVisible()
-  await page.getByText("查询与模型模块", { exact: true }).click()
   await expect(page.getByText(rule.query, { exact: true })).toBeVisible()
   await expect(page.getByRole("button", { name: "下载当前查询" })).toBeVisible()
   await expect(page.getByLabel("样本确认理由")).toHaveCount(0)
