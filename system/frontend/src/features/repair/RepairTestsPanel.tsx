@@ -51,14 +51,7 @@ export function RepairTestsPanel({
     "cancelled",
   ].includes(status)
   return (
-    <section
-      className="action-banner result-controls repair-tests"
-      aria-label="修复测试"
-    >
-      <div>
-        <h3>修复测试</h3>
-        <p>查看自动检查、选择项目测试集和运行前后对比。</p>
-      </div>
+    <section className="repair-tests" aria-label="修复测试">
       <div className="rule-validation-grid">
         {checks
           .filter(

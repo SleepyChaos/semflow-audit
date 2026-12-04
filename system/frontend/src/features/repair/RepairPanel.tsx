@@ -17,10 +17,11 @@ import {
 import { Button } from "@/components/ui/button"
 import { currentReviewCandidates } from "@/features/ai-review/review-status"
 import { StageHistory } from "@/features/stages/StageHistory"
+import { WorkflowSteps } from "@/features/stages/WorkflowSteps"
 import { RepairActions } from "./RepairActions"
 import { RepairCard } from "./RepairCard"
+import { RepairTargets } from "./RepairTargets"
 import { RepairTestsPanel } from "./RepairTestsPanel"
-import { RepairProgressBadges, RepairTargets } from "./RepairTargets"
 import { repairProgressState } from "./repair-progress"
 
 export function RepairPanel({
@@ -110,21 +111,22 @@ export function RepairPanel({
   const related = records.filter((row) =>
     row.candidate_ids.includes(current?.id ?? ""),
   )
-  const record = related.find((row) => row.id === recordId) ?? related[0]
-  const testTargets = record?.candidate_ids ?? targets
+  const selectedRecord = related.find((row) => row.id === recordId)
+  const record = selectedRecord ?? related[0]
+  const testTargets = record?.candidate_ids ?? (current ? [current.id] : [])
   const suite = preferredVerificationSuite(
     suites.data ?? [],
     testTargets,
     preferredSuiteId,
   )
   const start = useMutation({
-    mutationFn: () =>
+    mutationFn: (candidateIds: string[]) =>
       startStage(run.id, "repair", {
         // Interface peer: RepairRequest.engine -> research_bridge.repair_requests.
         // AGENT: preserve the explicit algorithm choice across both send/receive
         // boundaries; an unavailable OpenHands worker must never fall back to native.
         engine,
-        candidate_ids: targets,
+        candidate_ids: candidateIds,
         allowed_paths: [],
         validation_profile: "syntax",
         // Peer: stage_lifecycle owns the omitted-rescan default and freezes it.
@@ -134,86 +136,6 @@ export function RepairPanel({
   })
   return (
     <section className="stage-section downstream-workspace">
-      <section
-        className="action-banner result-controls"
-        aria-label="代码修复操作"
-      >
-        <div>
-          <h3>代码修复</h3>
-          <p>
-            勾选真实漏洞生成补丁，点击左侧条目查看对应的修复记录、验证结果和代码
-            Diff。
-          </p>
-        </div>
-        <div className="stage-row">
-          <label>
-            修复引擎{" "}
-            <select
-              aria-label="修复引擎"
-              value={engine}
-              disabled={repairBusy || start.isPending}
-              onChange={(event) =>
-                setEngine(event.target.value as "native" | "openhands")
-              }
-            >
-              <option value="native">Native</option>
-              <option value="openhands">OpenHands</option>
-            </select>
-          </label>
-          <Button
-            disabled={
-              !modelReady || !targets.length || repairBusy || start.isPending
-            }
-            onClick={() => start.mutate()}
-          >
-            {start.isPending
-              ? "正在提交…"
-              : `生成修复补丁${targets.length ? `（${targets.length} 项）` : ""}`}
-          </Button>
-          <RepairActions
-            key={record?.id ?? "empty"}
-            record={record}
-            busy={comparisonBusy}
-          />
-        </div>
-        {translate.error && (
-          <p role="alert">中文修复解读生成失败：{translate.error.message}</p>
-        )}
-        <p className="page-note">
-          {pureAiTargets
-            ? "所选目标均由 AI 发现且未关联 CodeQL 告警，自动运行语法检查。"
-            : "生成补丁时自动做语法检查，静态来源或已关联 CodeQL 告警的目标会触发复扫。"}
-          项目验收测试可在下方单独运行。
-        </p>
-        {hasAiConfirmed && (
-          <p className="page-note">
-            AI 判定为真实的漏洞可在{" "}
-            <Link
-              className="text-action"
-              to="/audits/$auditId"
-              params={{ auditId: run.id }}
-              search={{ stage: "review" }}
-            >
-              AI 复审中人工确认
-            </Link>
-            后进入修复。
-          </p>
-        )}
-        {start.error && <p role="alert">{start.error.message}</p>}
-      </section>
-      {(testTargets.length > 0 || record) && (
-        <RepairTestsPanel
-          auditId={run.id}
-          targets={testTargets}
-          record={record}
-          suite={suite}
-          onSelectSuite={setPreferredSuiteId}
-          modelReady={modelReady}
-          suiteBusy={suiteBusy}
-          comparisonBusy={comparisonBusy}
-          stages={stages}
-        />
-      )}
       {candidates.error || repairs.error ? (
         <p role="alert">
           读取失败：{candidates.error?.message ?? repairs.error?.message}
@@ -251,9 +173,6 @@ export function RepairPanel({
                     {current.location.file}:{current.location.line} ·{" "}
                     {current.weakness}
                   </p>
-                  <RepairProgressBadges
-                    progress={repairProgressState(stages, records, current.id)}
-                  />
                   {related.length > 1 && (
                     <label>
                       修复记录{" "}
@@ -273,6 +192,90 @@ export function RepairPanel({
                     </label>
                   )}
                 </header>
+                <section
+                  className="detail-stage-controls"
+                  aria-label="代码修复操作"
+                >
+                  <div className="stage-row">
+                    <label className="result-inline-setting">
+                      修复引擎{" "}
+                      <select
+                        className="native-select"
+                        value={engine}
+                        disabled={repairBusy || start.isPending}
+                        onChange={(event) =>
+                          setEngine(event.target.value as typeof engine)
+                        }
+                      >
+                        <option value="native">Native</option>
+                        <option value="openhands">OpenHands</option>
+                      </select>
+                    </label>
+                    <Button
+                      disabled={
+                        !modelReady ||
+                        !targets.length ||
+                        repairBusy ||
+                        start.isPending
+                      }
+                      onClick={() => {
+                        if (targets.includes(current.id)) setRecordId("")
+                        start.mutate(targets)
+                      }}
+                    >
+                      {start.isPending
+                        ? "正在提交…"
+                        : `生成修复补丁${targets.length ? `（${targets.length} 项）` : ""}`}
+                    </Button>
+                    <RepairActions
+                      key={record?.id ?? "empty"}
+                      record={record}
+                      busy={comparisonBusy}
+                    />
+                  </div>
+                  <p className="page-note">
+                    补丁按左侧勾选的漏洞生成。
+                    {targets.length > 0 &&
+                      !targets.includes(current.id) &&
+                      "当前查看的漏洞未勾选。"}
+                    {pureAiTargets
+                      ? "所选目标均由 AI 发现且未关联 CodeQL 告警，自动运行语法检查。"
+                      : "生成补丁时自动做语法检查，静态来源或已关联 CodeQL 告警的目标会触发复扫。"}
+                  </p>
+                  <WorkflowSteps
+                    steps={
+                      repairProgressState(
+                        stages,
+                        records,
+                        current.id,
+                        selectedRecord,
+                      ).steps
+                    }
+                    label="代码修复流程"
+                  />
+                  {start.error && start.variables.includes(current.id) && (
+                    <p role="alert">{start.error.message}</p>
+                  )}
+                  {translate.error && (
+                    <p role="alert">
+                      中文修复解读生成失败：{translate.error.message}
+                    </p>
+                  )}
+                </section>
+                <details className="repair-tests-disclosure">
+                  <summary>修复测试</summary>
+                  <RepairTestsPanel
+                    auditId={run.id}
+                    targets={testTargets}
+                    record={record}
+                    suite={suite}
+                    onSelectSuite={setPreferredSuiteId}
+                    modelReady={modelReady}
+                    suiteBusy={suiteBusy}
+                    comparisonBusy={comparisonBusy}
+                    stages={stages}
+                  />
+                </details>
                 {record ? (
                   <>
                     <p className="page-note">
@@ -293,11 +296,25 @@ export function RepairPanel({
             ) : (
               <div className="downstream-empty">
                 <h4>暂无可修复的真实漏洞</h4>
-                <p>先在 AI 复审中确认漏洞分类。</p>
+                {!hasAiConfirmed && <p>先在 AI 复审中确认漏洞分类。</p>}
               </div>
             )}
           </section>
         </section>
+      )}
+      {hasAiConfirmed && (
+        <p className="page-note">
+          AI 判定为真实的漏洞可在{" "}
+          <Link
+            className="text-action"
+            to="/audits/$auditId"
+            params={{ auditId: run.id }}
+            search={{ stage: "review" }}
+          >
+            AI 复审中人工确认
+          </Link>
+          后进入修复。
+        </p>
       )}
       <details className="downstream-disclosure">
         <summary>后台执行历史</summary>

@@ -1,15 +1,8 @@
-import type { RepairRecord, RuleVersion, StageRun } from "@/api/stages"
-import { repairProgressState } from "@/features/repair/repair-progress"
+import type { RuleVersion, StageRun } from "@/api/stages"
 import { ruleTests } from "@/features/rules/rule-tests"
 import { labelPhase } from "./stage-labels"
 import type { WorkflowStep } from "./WorkflowSteps"
 
-export function repairProgress(
-  stages: StageRun[],
-  records: RepairRecord[],
-): WorkflowStep[] {
-  return repairProgressState(stages, records).steps
-}
 export function ruleProgress(
   stages: StageRun[],
   rules: RuleVersion[],

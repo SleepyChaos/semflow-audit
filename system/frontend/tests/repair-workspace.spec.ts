@@ -9,9 +9,9 @@ test("仅待确认候选可导出报告，但必须先确认再修复", async ({
     page.getByRole("button", { name: "导出 Markdown 报告" }),
   ).toBeEnabled()
   await page.goto("/audits/task-1?stage=repair")
-  await expect(
-    page.getByRole("button", { name: "生成修复补丁" }),
-  ).toBeDisabled()
+  await expect(page.getByRole("button", { name: "生成修复补丁" })).toHaveCount(
+    0,
+  )
   await expect(
     page.getByRole("heading", { name: "暂无可修复的真实漏洞" }),
   ).toBeVisible()
@@ -48,7 +48,7 @@ test("AI 判定真实后可直接人工确认并提交修复", async ({ page }) 
   const target = page.getByRole("checkbox", {
     name: `选择修复：${candidate.title}`,
   })
-  await expect(start).toBeDisabled()
+  await expect(start).toHaveCount(0)
   await expect(target).toHaveCount(0)
   await page.getByRole("link", { name: "AI 复审中人工确认" }).click()
   await expect(page.getByLabel("调整评价分类")).toHaveValue("confirmed")
@@ -96,6 +96,92 @@ test("唯一确认候选自动选中，允许取消并发送隔离验证选项",
     validation_profile: "syntax",
   })
 })
+test("漏洞详情内可展开修复测试，并显示当前漏洞与补丁版本的结果", async ({
+  page,
+}) => {
+  const second = {
+    ...candidate,
+    id: "candidate-2",
+    identity_key: "config-2",
+    title: "另一处配置问题",
+    status: "confirmed",
+  }
+  const repair = {
+    candidate_ids: [candidate.id],
+    changes: [{ file: "app.py" }],
+    status: "checks_passed",
+  }
+  await mockAuditApi(page, {
+    "/audits/task-1/candidates": [
+      { ...candidate, status: "confirmed" },
+      second,
+    ],
+    "/audits/task-1/repairs": [
+      {
+        ...repair,
+        id: "repair-latest",
+        stage_id: "stage-latest",
+        validation: { syntax: { status: "passed" } },
+        validation_summary: [{ label: "语法检查", status: "通过" }],
+      },
+      {
+        ...repair,
+        id: "repair-old",
+        stage_id: "stage-old",
+        validation: { syntax: { status: "failed" } },
+        validation_summary: [{ label: "语法检查", status: "未通过" }],
+      },
+    ],
+  })
+  await page.goto("/audits/task-1?stage=repair")
+  const detail = page.getByRole("region", { name: "修复验证与代码对比" })
+  const workflow = detail.getByRole("list", { name: "代码修复流程" })
+  const actions = detail.getByRole("region", { name: "代码修复操作" })
+  await expect(
+    actions.getByRole("button", { name: "生成修复补丁" }),
+  ).toBeDisabled()
+  await expect(workflow.getByText("补丁已生成", { exact: true })).toBeVisible()
+  await expect(page.getByRole("list", { name: "代码修复流程" })).toHaveCount(1)
+  const toggle = detail.getByText("修复测试", { exact: true })
+  const tests = detail.getByRole("region", { name: "修复测试", exact: true })
+  const summary = tests.locator(".rule-validation-grid")
+  await expect(toggle).toBeVisible()
+  await expect(tests).toBeHidden()
+  await toggle.press("Enter")
+  await expect(summary.getByText("通过", { exact: true })).toBeVisible()
+  await expect(page.getByRole("region", { name: "修复测试" })).toHaveCount(1)
+  await detail.getByLabel("查看修复记录").selectOption("repair-old")
+  await expect(summary.getByText("未通过", { exact: true })).toBeVisible()
+  await expect(workflow.getByText("补丁语法检查未通过")).toBeVisible()
+  await toggle.click()
+  await expect(tests).toBeHidden()
+  await toggle.click()
+
+  await page
+    .getByRole("checkbox", { name: `选择修复：${candidate.title}` })
+    .check()
+  await page.getByRole("button", { name: new RegExp(second.title) }).click()
+  await expect(workflow.getByText("补丁已生成", { exact: true })).toHaveCount(0)
+  await expect(
+    actions.getByRole("button", { name: "下载当前 Diff" }),
+  ).toHaveCount(0)
+  await expect(actions.getByText(/当前查看的漏洞未勾选/)).toBeVisible()
+  await expect(tests).toBeHidden()
+  await toggle.click()
+  await expect(summary.getByText("语法检查", { exact: true })).toHaveCount(0)
+  await expect(summary.getByText("未准备", { exact: true })).toBeVisible()
+  await tests.getByText("项目验收测试", { exact: true }).click()
+  const sent = page.waitForRequest(
+    (request) =>
+      request.url().endsWith("/verification-suites/generate") &&
+      request.method() === "POST",
+  )
+  await tests.getByRole("button", { name: "AI 生成验收测试草案" }).click()
+  expect((await sent).postDataJSON()).toMatchObject({
+    candidate_ids: [second.id],
+  })
+})
+
 test("重新生成验收测试时使用平台当前镜像", async ({ page }) => {
   await mockAuditApi(page, {
     "/audits/task-1/candidates": [{ ...candidate, status: "confirmed" }],
@@ -126,6 +212,7 @@ test("重新生成验收测试时使用平台当前镜像", async ({ page }) => 
     ],
   })
   await page.goto("/audits/task-1?stage=repair")
+  await page.getByText("修复测试", { exact: true }).click()
   await expect(
     page.getByRole("button", { name: "运行修复前后对比", exact: true }),
   ).toBeEnabled()
@@ -192,6 +279,7 @@ test("导入项目验收测试后，对当前补丁使用精确匹配的测试�
     return route.fulfill({ status: 201, json: { id: imported.id } })
   })
   await page.goto("/audits/task-1?stage=repair")
+  await page.getByText("修复测试", { exact: true }).click()
   const compare = page.getByRole("button", {
     name: "运行修复前后对比",
     exact: true,

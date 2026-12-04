@@ -135,6 +135,7 @@ test("修复任务结束后继续读取仍在运行的前后对比", async ({ pa
     }),
   )
   await page.goto("/audits/task-1?stage=repair")
+  await page.getByText("修复测试", { exact: true }).click()
   await page.getByText("前后对比详情", { exact: true }).click()
   await expect(
     page.getByText("正在运行前后对比", { exact: true }),
@@ -151,6 +152,7 @@ test("按当前测试证据接受，并显示中文前后对比", async ({ page 
     "/audits/task-1/candidates": [{ ...candidate, status: "confirmed" }],
   })
   await page.goto("/audits/task-1?stage=repair")
+  await page.getByText("修复测试", { exact: true }).click()
   await page.getByText("前后对比详情", { exact: true }).click()
   await expect(page.getByText("已复现风险")).toBeVisible()
   await expect(page.getByText("普通中文输入")).toBeVisible()
@@ -192,6 +194,7 @@ test("测试证据不足时仍能下载草稿并进入规则生成", async ({ pa
     ],
   })
   await page.goto("/audits/task-1?stage=repair")
+  await page.getByText("修复测试", { exact: true }).click()
   const tests = page.getByRole("region", { name: "修复测试", exact: true })
   await expect(tests.getByText("证据不足", { exact: true })).toBeVisible()
   await expect(tests.getByText("自动检查详情", { exact: true })).toBeVisible()
@@ -219,6 +222,7 @@ test("选择项目测试集时生成补丁仍可独立提交并保留自动静�
     "/audits/task-1/candidates": [{ ...candidate, status: "confirmed" }],
   })
   await page.goto("/audits/task-1?stage=repair")
+  await page.getByText("修复测试", { exact: true }).click()
   await page.getByText("项目验收测试", { exact: true }).click()
   await expect(page.getByLabel("选择项目验收测试集")).toHaveValue("suite-1")
   await page.getByLabel("选择项目验收测试集").selectOption("suite-1")
@@ -263,6 +267,7 @@ test("新对比开始后保留草稿，结束后只能接受最新验证记录",
     })
   })
   await page.goto("/audits/task-1?stage=repair")
+  await page.getByText("修复测试", { exact: true }).click()
   const accept = page.getByRole("button", { name: "审阅后接受补丁" })
   await expect(accept).toBeEnabled()
   await page.getByRole("button", { name: "运行修复前后对比" }).click()

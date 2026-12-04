@@ -9,19 +9,27 @@ const newest = (rows: StageRun[]) =>
 export function repairProgressState(
   stages: StageRun[],
   records: RepairRecord[],
-  candidateId?: string,
+  candidateId: string,
+  viewedRecord?: RepairRecord,
 ) {
-  const repair = newest(
-    stages.filter(
-      (stage) =>
-        stage.kind === "repair" &&
-        (!candidateId ||
-          (stage.inputs.candidate_ids as string[] | undefined)?.includes(
-            candidateId,
-          )),
-    ),
+  const related = records.filter((row) =>
+    row.candidate_ids.includes(candidateId),
   )
-  const record = records.find((row) => row.stage_id === repair?.id)
+  const repair = viewedRecord
+    ? stages.find((stage) => stage.id === viewedRecord.stage_id)
+    : newest(
+        stages.filter(
+          (stage) =>
+            stage.kind === "repair" &&
+            ((stage.inputs.candidate_ids as string[] | undefined)?.includes(
+              candidateId,
+            ) ||
+              related.some((row) => row.stage_id === stage.id)),
+        ),
+      )
+  const record =
+    viewedRecord ??
+    (repair ? related.find((row) => row.stage_id === repair.id) : related[0])
   const application = record?.validation.application as
     | { status?: string }
     | undefined
@@ -44,27 +52,27 @@ export function repairProgressState(
         syntax?.status === "passed" ||
         application?.status === "passed"),
   )
-  const targets = candidateId ? [candidateId] : (record?.candidate_ids ?? [])
+  const targets = record?.candidate_ids ?? [candidateId]
   const suite = newest(
-    stages.filter(
-      (stage) =>
-        stage.kind === "verification_suite" &&
-        targets.length > 0 &&
-        targets.every((id) =>
-          (
-            (stage.result.candidate_ids ?? stage.inputs.candidate_ids) as
-              | string[]
-              | undefined
-          )?.includes(id),
+    stages.filter((stage) => {
+      if (stage.kind !== "verification_suite") return false
+      const ids = stage.result.candidate_ids ?? stage.inputs.candidate_ids
+      return (
+        Array.isArray(ids) &&
+        ids.length === targets.length &&
+        targets.every((id) => ids.includes(id))
+      )
+    }),
+  )
+  const verification = record
+    ? newest(
+        stages.filter(
+          (stage) =>
+            stage.kind === "verification" &&
+            stage.inputs.repair_id === record.id,
         ),
-    ),
-  )
-  const verification = newest(
-    stages.filter(
-      (stage) =>
-        stage.kind === "verification" && stage.inputs.repair_id === record?.id,
-    ),
-  )
+      )
+    : undefined
   const comparison = record?.comparison
   const suiteReady =
     suite?.status === "completed" || Boolean(comparison?.identity?.suite_id)
